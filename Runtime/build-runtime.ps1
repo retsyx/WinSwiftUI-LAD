@@ -1,6 +1,8 @@
 # Builds LAD's CAD runtime payload for Windows x64.
 #
-#   .\Apps\LAD\Runtime\build-runtime.ps1 [-Upstream <LAD checkout>] [-BuildDirectory <dir>] [-KeepExpanded] [-FetchOnly]
+#   .\Runtime\build-runtime.ps1 [-Upstream <LAD checkout>] [-BuildDirectory <dir>] [-KeepExpanded] [-FetchOnly]
+#
+# The recipe's AfterBuild (after-build.ps1) runs it after every build of LAD.
 #
 # Downloads the standalone Python that runtime-source.json names, checks it
 # against the committed SHA-256, unpacks a copy to drive the build, and runs
@@ -10,18 +12,17 @@
 # The result is <build>\payload\manifest.json and payload.tar.gz. Everything
 # under the build directory is ignored by git.
 param(
-    # LAD's sources, read only. Defaults to the submodule in this checkout; a
-    # git worktree, which has no submodule, passes the main checkout's copy.
-    [string]$Upstream,
+    # LAD's checkout, read only. Defaults to the one WinSwiftUI's build made,
+    # Apps\LAD\Upstream in the WinSwiftUI checkout beside this recipe.
+    [string]$Upstream = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'WinSwiftUI\Apps\LAD\Upstream'),
     [string]$BuildDirectory,
     [switch]$KeepExpanded,
     [switch]$FetchOnly
 )
 $ErrorActionPreference = 'Stop'
 $runtime = $PSScriptRoot
-if (-not $Upstream) { $Upstream = Join-Path (Split-Path -Parent $runtime) 'Upstream' }
 if (-not (Test-Path (Join-Path $Upstream 'Engine\requirements-lock.txt'))) {
-    throw "LAD's sources were not found at $Upstream. Pass -Upstream <checkout>\Apps\LAD\Upstream."
+    throw "LAD's checkout was not found at $Upstream. Build LAD with WinSwiftUI first, or pass -Upstream <LAD checkout>."
 }
 $build = if ($BuildDirectory) { $BuildDirectory } else { Join-Path $runtime 'build' }
 $downloads = Join-Path $build 'downloads'

@@ -1,6 +1,9 @@
 # Puts the built CAD runtime payload where LAD.exe looks for its bundled one.
 #
-#   .\Apps\LAD\Runtime\install-runtime.ps1 [-Root <dir>] [-Engine] [-Upstream <LAD checkout>] [-BuildDirectory <dir>]
+#   .\Runtime\install-runtime.ps1 [-Root <dir>] [-Engine] [-Upstream <LAD checkout>] [-BuildDirectory <dir>]
+#
+# The recipe's AfterBuild (after-build.ps1) runs it, with -Engine, after every
+# build of LAD.
 #
 # Where LAD looks (CADRuntimeManager.bundledPayloadDirectory and
 # ResourcePaths.root, in LAD's sources): <root>\CADRuntime, if it holds a
@@ -13,7 +16,8 @@
 #   3. else the current directory.
 #
 # This script writes <Root>\CADRuntime\manifest.json and payload.tar.gz. -Root
-# defaults to case 2 for the LAD.exe built in this checkout. LAD takes that
+# defaults to case 2 for the LAD.exe built in the WinSwiftUI checkout beside
+# this recipe (its Apps\LAD; -Upstream defaults to its Upstream). LAD takes that
 # root only when its engine is there too: -Engine also copies LAD's Engine
 # folder to <Root>\Engine, which makes the folder a complete resource root.
 #
@@ -27,7 +31,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $runtime = $PSScriptRoot
-$adapter = Split-Path -Parent $runtime
+$adapter = Join-Path (Split-Path -Parent (Split-Path -Parent $runtime)) 'WinSwiftUI\Apps\LAD'
 $build = if ($BuildDirectory) { $BuildDirectory } else { Join-Path $runtime 'build' }
 $payload = Join-Path $build 'payload'
 $manifestPath = Join-Path $payload 'manifest.json'
@@ -53,7 +57,7 @@ if (-not $Root) {
     $executable = Get-ChildItem (Join-Path $adapter '.build') -Recurse -Filter LAD.exe -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $executable) {
-        throw "No LAD.exe under $adapter\.build. Build LAD first (Scripts\build-lad.ps1), or pass -Root."
+        throw "No LAD.exe under $adapter\.build. Build LAD with WinSwiftUI's Scripts\build-app.ps1 first, or pass -Root."
     }
     $Root = Join-Path $executable.DirectoryName 'Contents\Resources'
 }
@@ -64,7 +68,7 @@ if ($Engine) {
     if (-not $Upstream) { $Upstream = Join-Path $adapter 'Upstream' }
     $source = Join-Path $Upstream 'Engine'
     if (-not (Test-Path (Join-Path $source 'worker.py'))) {
-        throw "LAD's engine was not found at $source. Pass -Upstream <checkout>\Apps\LAD\Upstream."
+        throw "LAD's engine was not found at $source. Pass -Upstream <LAD checkout>."
     }
     $target = Join-Path $Root 'Engine'
     if (Test-Path $target) { Remove-Item -Recurse -Force $target }

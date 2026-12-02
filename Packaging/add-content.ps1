@@ -1,7 +1,7 @@
-# Adds what LAD needs besides its executable to a folder made by
-# Scripts\package-app.ps1, and returns the notices for it.
+# Adds what LAD needs besides its executable to a folder made by WinSwiftUI's
+# Scripts\package-app.ps1 (the recipe's Content), and returns the notices for it.
 #
-#   .\Apps\LAD\Packaging\add-content.ps1 -Package <folder> -Upstream <LAD checkout>
+#   .\Packaging\add-content.ps1 -Package <folder> -Upstream <LAD checkout>
 #
 # LAD finds its engine and runtime under ResourcePaths.root, which is
 # <folder of LAD.exe>\Contents\Resources when that holds Engine\worker.py
@@ -14,7 +14,7 @@
 #                  sandbox profile, the requirements lock, the mesh modules
 #                  and their manual
 #   CADRuntime\    manifest.json and payload.tar.gz, the Windows payload built
-#                  by Apps\LAD\Runtime\build-runtime.ps1, which LAD itself
+#                  by Runtime\build-runtime.ps1, which LAD itself
 #                  installs on first use under %LOCALAPPDATA%\LAD\Runtimes
 #   Examples\      LAD's example designs
 #   LICENSE.txt    LAD's licence
@@ -24,8 +24,8 @@
 # LADFolder.icns present LAD would give every design folder a custom icon
 # through NSWorkspace.setIcon, which the shim does not implement.
 #
-# The payload is this checkout's Apps\LAD\Runtime\build\payload, or else the
-# main checkout's (a git worktree has none). It is copied, never linked, and
+# The payload is this recipe's Runtime\build\payload, which every build of LAD
+# makes (the recipe's AfterBuild). It is copied, never linked, and
 # its SHA-256 is checked against its manifest. The licence files inside it,
 # those of Python and of every distribution, are extracted into
 # Licenses\CAD runtime with an index.
@@ -34,9 +34,8 @@ param(
     [string]$Upstream
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 if (-not $Upstream -or -not (Test-Path (Join-Path $Upstream 'Engine\worker.py'))) {
-    throw "LAD's checkout was not found at '$Upstream'. Pass -Upstream <checkout>\Apps\LAD\Upstream to package-app.ps1."
+    throw "LAD's checkout was not found at '$Upstream'."
 }
 $resources = Join-Path $Package 'Contents\Resources'
 
@@ -54,15 +53,9 @@ Copy-Item -LiteralPath (Join-Path $Upstream 'LICENSE') (Join-Path $resources 'LI
 
 # MARK: The CAD runtime payload
 
-$candidates = @(Join-Path $root 'Apps\LAD\Runtime\build\payload')
-$saved = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-$common = & git -C $root rev-parse --path-format=absolute --git-common-dir 2>$null
-$ErrorActionPreference = $saved
-if ($common) { $candidates += Join-Path (Split-Path $common -Parent) 'Apps\LAD\Runtime\build\payload' }
-$payload = $candidates | Where-Object { Test-Path (Join-Path $_ 'manifest.json') } | Select-Object -First 1
-if (-not $payload) {
-    throw "No built CAD runtime payload in $($candidates -join ' or '). Build it with Apps\LAD\Runtime\build-runtime.ps1."
+$payload = Join-Path (Split-Path -Parent $PSScriptRoot) 'Runtime\build\payload'
+if (-not (Test-Path (Join-Path $payload 'manifest.json'))) {
+    throw "No built CAD runtime payload in $payload. Build it with Runtime\build-runtime.ps1."
 }
 $manifest = Get-Content -Raw (Join-Path $payload 'manifest.json') | ConvertFrom-Json
 $archive = Join-Path $payload $manifest.archive

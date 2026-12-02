@@ -1,23 +1,23 @@
-# Writes LAD's application icon as a Windows .ico file, for
-# Scripts\package-app.ps1.
+# Writes LAD's application icon as a Windows .ico file, for WinSwiftUI's
+# Scripts\package-app.ps1 (the recipe's Icon).
 #
 # LAD keeps no picture of its icon. Its Scripts/make-icon.swift draws one when
 # LAD.app is built: the SF Symbol "cube.transparent.fill" in LAD's accent gold,
 # its longer side 880 of a 1024-point canvas, centred, on a clear background.
 # This script reads that recipe from LAD's checkout and draws it the way the
 # shim draws the symbol on Windows: as the Segoe Fluent Icons glyph that
-# Sources\SwiftUI\Runtime\SymbolNames.swift maps the symbol to. So the icon
+# WinSwiftUI's Sources\SwiftUI\Runtime\SymbolNames.swift maps the symbol to. So the icon
 # follows LAD's art when LAD changes it, nothing of it is committed, and a
 # recipe this script does not understand stops the packaging with a message.
 #
-#   .\Apps\LAD\Packaging\make-icon.ps1 -Out <file.ico> -Upstream <LAD checkout>
+#   .\Packaging\make-icon.ps1 -Out <file.ico> -Upstream <LAD checkout> -WinSwiftUI <checkout>
 param(
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$Upstream
+    [string]$Upstream,
+    [Parameter(Mandatory = $true)][string]$WinSwiftUI
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $recipePath = Join-Path $Upstream 'Scripts\make-icon.swift'
 if (-not $Upstream -or -not (Test-Path $recipePath)) { throw "LAD's icon recipe was not found at '$recipePath'" }
 $recipe = [IO.File]::ReadAllText($recipePath)
@@ -41,7 +41,7 @@ $colour = [Drawing.Color]::FromArgb((& $channel $gold.Groups[4].Value), (& $chan
 
 # The glyph the shim shows for the symbol: its table's entry, or the entry of
 # the name without ".fill" (SymbolNames.codePoint).
-$table = [IO.File]::ReadAllText((Join-Path $root 'Sources\SwiftUI\Runtime\SymbolNames.swift'))
+$table = [IO.File]::ReadAllText((Join-Path $WinSwiftUI 'Sources\SwiftUI\Runtime\SymbolNames.swift'))
 function Find-Glyph([string]$name) {
     $match = [regex]::Match($table, '"' + [regex]::Escape($name) + '":\s*0x([0-9A-Fa-f]+)')
     if ($match.Success) { return [Convert]::ToInt32($match.Groups[1].Value, 16) }
