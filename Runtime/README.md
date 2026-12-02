@@ -1,0 +1,146 @@
+# LAD's CAD runtime for Windows
+
+LAD computes its geometry in a Python worker that runs CadQuery on OpenCascade. On macOS the app carries a payload, a standalone Python with pinned wheels, and installs it on first use. This directory builds the same payload for Windows x64: the same Python version and the same package versions, in the shape LAD's unmodified installer and worker accept.
+
+Nothing downloaded is committed. The recipe is; the payload is built.
+
+## From a clean checkout to a LAD.exe that finds its runtime
+
+Each step is run by hand, in this order, from the checkout's root in PowerShell. Building LAD never downloads or builds the runtime: steps 4 and 5 are the only ones that touch it.
+
+```powershell
+git submodule update --init Apps/LAD/Upstream     # 1. LAD's sources (read only)
+. .\Scripts\env.ps1                               # 2. the Swift toolchain on PATH (installed once: winget install --id Swift.Toolchain -e)
+.\Bridge\fetch-dependencies.ps1; .\Bridge\build.ps1   # 3a. the native bridge, for windows on screen (skip both to run headless)
+.\Scripts\build-lad.ps1                           # 3b. LAD.exe, with the bridge copied beside it
+.\Apps\LAD\Runtime\build-runtime.ps1              # 4. the payload: about 15 minutes, downloads about 325 MB, once
+.\Apps\LAD\Runtime\install-runtime.ps1 -Engine    # 5. payload and LAD's Engine beside LAD.exe, in Contents\Resources
+```
+
+Then run `Apps\LAD\.build\x86_64-unknown-windows-msvc\debug\LAD.exe`. The first design it builds makes LAD install the runtime under `%LOCALAPPDATA%\LAD\Runtimes\<identifier>`, which takes a few minutes (unpacking 1.1 GB and warming its bytecode); later starts reuse it. In a git worktree, which has no submodule, steps 3b, 4 and 5 take the main checkout's copy: `-Upstream <main>\Apps\LAD\Upstream\Sources\LAD` for `build-lad.ps1`, `-Upstream <main>\Apps\LAD\Upstream` for the other two.
+
+A design's path on the command line opens it, as a file opened from Explorer does, and LAD then installs its runtime and builds it with no further input (measured 2026-12-01: the installation takes about 45 seconds, and the design's measurements show within a minute of launch once the runtime is installed). LAD looks for Codex and Claude Code in the real profile, whatever `USERPROFILE` says, because Windows Foundation's home directory comes from the account, and its model menu starts the agent it finds to list its models. To run it without any agent, as a test or a picture of the window must, name agents that do not exist in its argument domain, which Foundation reads and which is not saved:
+
+```powershell
+LAD.exe "<copy of Examples>\Mounting Bracket.lad" -codexPath C:/none/codex -claudePath C:/none/claude -agentVendor codex
+```
+
+`Scripts\snapshot-app.ps1 -Arguments …` passes them. Its empty profile holds what LAD derives from `LOCALAPPDATA` and `TEMP`, its runtime and build folders included.
+
+## Building
+
+```powershell
+.\Apps\LAD\Runtime\build-runtime.ps1          # in a worktree, add: -Upstream <main checkout>\Apps\LAD\Upstream
+```
+
+It needs Windows' own `curl.exe` and `tar.exe` and a network connection, and nothing else: it does not use an installed Python, installs nothing outside `Apps\LAD\Runtime\build`, and changes no setting of the machine. A second run with unchanged inputs does nothing.
+
+The result is `Apps\LAD\Runtime\build\payload\manifest.json` and `payload.tar.gz`. The build directory is ignored by git. It also keeps the downloads (`downloads`, `wheels`) and a copy of the standalone Python that drives the build (`driver-…`).
+
+## Installing it for LAD.exe
+
+```powershell
+.\Apps\LAD\Runtime\install-runtime.ps1 -Engine     # or: -Root <dir>
+```
+
+LAD looks for its bundled payload in `<root>\CADRuntime`, where `<root>` is the folder named by `LAD_ROOT`, or else `<folder of LAD.exe>\Contents\Resources` if that holds `Engine\worker.py`, or else the current directory. The script's header says this in full. LAD then unpacks the payload itself, on first use, under `%LOCALAPPDATA%\LAD\Runtimes\<identifier>`.
+
+`Scripts\package-app.ps1 -App LAD` copies the payload and the engine into a packaged LAD the same way (`Apps\LAD\Packaging\add-content.ps1`; DESIGN.md section 5.4).
+
+## What is here
+
+| File | What it is |
+| --- | --- |
+| `runtime-source.json` | The standalone Python: its URL on the project's release page and its SHA-256. |
+| `runtime-wheels-win_amd64.json` | The lock: every distribution of LAD's `requirements-lock.txt`, at the same version, with its wheel's file name, URL and SHA-256. |
+| `lock_wheels.py` | Writes the lock from PyPI's published digests. Run by a person when LAD's pins change; the build never runs it. |
+| `build-runtime.ps1`, `build_runtime.py` | The build. The header of `build_runtime.py` lists each requirement of LAD's installer and how the payload meets it. |
+| `audit_runtime.py` | The check that every native image's imports resolve inside the payload or in Windows itself. |
+| `shims\` | Four modules copied into the payload's site-packages. |
+| `install-runtime.ps1` | Puts the built payload where LAD.exe looks. |
+| `prove_runtime.py` | LAD's installer and worker launches, done by hand on the built payload. |
+| `probe_job_write_limit.py` | A measurement of what a job object can do about file size, for the sandbox's design. |
+| `tests\test_shims.py` | What the shims promise, checked on an installed runtime. |
+
+## Trust
+
+- The standalone Python comes from the release that LAD's own `Engine/runtime-source.json` names, in its Windows x64 build. Its SHA-256 is the one that release publishes; the build refuses the file otherwise.
+- Wheels come from PyPI's file host only, by the URLs in the lock, and each is refused unless its bytes have the lock's SHA-256. The build checks that the lock names exactly the distributions and versions LAD pins. A pure-Python wheel is the same file LAD installs on macOS, and `lock_wheels.py` checks that its hash equals the one in LAD's lock.
+- Wheels are installed by the payload's own pip with `--no-index --find-links <cache> --no-deps --require-hashes`: nothing is fetched at install time, and pip checks each hash again.
+- One file is not where its wheel put it: `python\bin\msvcp140.dll`. See below.
+
+## What the build changes after installing the wheels
+
+- **Shims** are copied into `python\bin\Lib\site-packages` (next section).
+- **`python3.exe`** is a copy of `python.exe`: LAD asks for `python/bin/python3`.
+- **`msvcp140.dll`**, the C++ standard library of Visual C++, is not part of Windows. nlopt and numba import it by name without bringing it, and CadQuery imports nlopt. Four other locked wheels bring their own copy under a private name. The build copies the newest of those, Microsoft's file as the cadquery-ocp wheel carries it, to `python\bin\msvcp140.dll`. Without it the runtime would work only on machines where some other installer happened to put that file in System32.
+- **Plug-ins that cannot load are removed**, as LAD does on macOS: CasADi's interfaces to solvers and to MATLAB that are installed separately, and Numba's OpenMP and TBB thread pools. The audit finds them (an import that nothing provides); it removes only files matching the patterns in `build_runtime.py` and stops the build for any other. The manifest lists what was removed.
+- **`Scripts`** is removed: its launchers hold the path of the Python that installed them. **`__pycache__`** is removed; LAD's installer writes bytecode on first use.
+
+The manifest records the audit: the count of native images, where their imports resolve, and which Windows libraries they use.
+
+## The shims
+
+LAD's worker and agent server are written for macOS. Four modules give this Python what they use. Each file's header is the full account; in short:
+
+- **`sitecustomize.py`** makes `python -m venv` create `<env>\bin` (LAD uses `venv/bin/python`), makes standard input, output and error UTF-8 (the app and the agents read them so), lets `agent_server.py`, and nothing else, see the macOS names it uses, installs `lad_worker_paths` in LAD's worker and LAD's agent server, writes stack dumps on a timer when asked (below), and, in a sandbox, makes a folder asked for with mode `0o700` one the process can use:
+  - Since Python 3.13, `os.mkdir(path, 0o700)` on Windows gives the folder a protected access list for the owner, SYSTEM and Administrators (measured under LAD's profile: `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)`). A process in an AppContainer is let in only by an entry for its container or a capability, and a protected list inherits none from its parent, so LAD's sandboxed worker could not use the folders it made in its output folder: every build that validates its STEP (`tempfile.TemporaryDirectory(prefix=".step-validation-", dir=output)`) failed with "Access is denied".
+  - In a process whose token is an AppContainer's (`TokenIsAppContainer`; asked only when `LOCALAPPDATA` is a container's folder), and only there, such a folder inherits its parent's list, as any other mode gives on Windows. The parent is the sandbox's private output folder, so the folder is as private as a Mac's `0o700` would be there. Outside a sandbox nothing changes. WinSwiftUI's `LADWorkerSandboxTests.testAPrivateFolderTheWorkerMakesInItsOutputFolderIsUsableAndStaysPrivate` checks it under LAD's profile.
+- **`lad_worker_paths.py`** is for paths in the form LAD writes them on Windows, a Mac app's form, `/C:/Users/me/…` (WinSwiftUI's `Docs/path-form.md`). In LAD's worker only (the program run is a file named `worker.py` with LAD's `script.sb` beside it) it does three things:
+  - `str()` and `os.fspath()` of a pathlib path use forward slashes, `C:/…`, which Python and the libraries the worker uses open; Python cannot open `/C:/…`.
+  - The worker's own JSON gives a drive path in LAD's form: `json.dumps` and `json.dump` called from `worker.py` itself write a string value that is an absolute drive path as `/C:/…` (a UNC path as `//server/share/…`). The worker reports where it put its results (`brepPath`, `stepPath`) as `str((output / "model.brep").resolve())` in `result.json`, and LAD compares that, as text, with `folder.appendingPathComponent("model.brep").path`, which is `/C:/…/model.brep`. Modules the worker loads, and every other program, write JSON as Python does.
+  - pathlib, `open`, `io.open` and the `os` functions a program reaches a file with read LAD's form as the drive path it names: `Path("/C:/…")` is `Path("C:/…")`, and `open("/C:/…")` opens `C:/…`. In `--serve` LAD hands the worker its request and output folders as `/C:/…` inside JSON on standard input, which the launcher's conversion of arguments cannot reach; a program an agent wrote may hold a path LAD gave it (LAD's own sandbox test writes one into a program).
+
+  In LAD's agent server (`agent_server.py` with `agent-tools.json` beside it) it reads LAD's form the same way, for the `image_path` results LAD writes for it, and converts the server's own JSON in both directions: what it returns to the agent (`reply`) in Windows' form, every path in LAD's form in any string losing its first slash, since the agent opens those paths with its own tools; what it passes LAD (`call`) with a whole Windows drive path in LAD's form, since an agent hands back the paths it was given and LAD takes a path as absolute only if it starts with `/`.
+
+  Equality, hashing, ordering and `full_match` still work on pathlib's own string, and a device name (`\\.\pipe\…`, `\\?\…`) keeps its backslashes and is never written in LAD's form; `tests\test_shims.py` runs a battery of pathlib operations with and without the module and requires the same answers but for the separator, and checks the JSON and the reading in the worker, the agent server and another program.
+- **`lad_agent_posix.py`** implements those names: directory descriptors (`os.open(…, dir_fd=…)`, `O_DIRECTORY`, `O_NOFOLLOW`, `os.replace` and `os.unlink` with directory descriptors) and `select.kqueue` for a directory's changes and a process's exit. Windows can do all of this, so it is the real behaviour: a link planted in the workspace is refused, not followed.
+- **`resource.py`** gives `RLIMIT_FSIZE`, the worker's bound on the size of any file an agent-written program writes. Windows has no such limit, and this is the one place where the real behaviour is not available. The module keeps the limit and ends the process when a file it can see has passed it; it cannot refuse the write, and the program it bounds could stop it. The bound that cannot be evaded has to be set from outside the process, by the sandbox.
+
+## What the launcher must do
+
+The shim's `Process` and the sandbox (work package 2.5) start these programs. For this payload they must:
+
+1. Start `python3` and `venv/bin/python` as the same path with `.exe`.
+2. Give the child `SystemRoot`, and `USERPROFILE` from `HOME`: CadQuery cannot be imported when Python cannot name a home directory, and Windows Python does not read `HOME`.
+3. Give the worker `PYTHONUTF8=1`. LAD starts it with `LC_ALL=C`, under which Python on macOS runs in UTF-8 mode. Python 3.14 on Windows reads the request and writes text files in the ANSI code page unless told otherwise, and a design that contains `Ø` or `×` is misread.
+4. In the sandbox, start `<home>\python.exe` (`home` from `venv\pyvenv.cfg`) with `__PYVENV_LAUNCHER__` set to the venv's `python.exe`, not the venv's `python.exe` itself. That file is CPython's redirector: it starts the interpreter as a second process, which the sandbox forbids. The variable's value must be written with backslashes: given `C:/…/venv/bin/python.exe`, Python starts but does not recognise the venv. Outside the sandbox the redirector works, and ending it ends the interpreter.
+5. Pass a FIFO argument as the Windows pipe name. The worker opens it like a file.
+6. Bound the size of what the worker writes, and end the worker with the app. The worker's own two mechanisms for these (a file size limit, and noticing that its parent has gone) do not exist on Windows.
+
+Items 3 and 4 are work package 2.5B's. Until they are on `main`, LAD's sandboxed launches of the worker (every build) fail; `prove_runtime.py` sets them by hand.
+
+The paths the worker reports agree with LAD's own in every other respect without help: LAD resolves each build folder with `realpath` before it gives it to the worker, and the worker's `Path.resolve()` asks Windows for the same final path (long names, real case, upper-case drive letter, links followed). The general layer's directory lookups (`FileManager.temporaryDirectory`, `urls(for:in:)` and the rest; `Sources/FoundationCompat/DirectoryLookups.swift`) return the file system's own spelling too, so a path LAD derives from them and one it resolved agree as they do on a Mac. The launcher hands the worker its arguments and environment (`--request`, `--output`, `TMPDIR`, `HOME`, `LAD_MODEL_OUTPUT`) as `C:/…`, without the first slash of LAD's form; what LAD writes inside files and JSON reaches the worker as LAD wrote it, `/C:/…`, which the shim reads.
+
+## Checking a built payload
+
+```powershell
+$python = (Get-ChildItem Apps\LAD\Runtime\build\driver-*\python\python.exe).FullName
+& $python -I -B Apps\LAD\Runtime\prove_runtime.py --lad Apps\LAD\Upstream
+```
+
+`prove_runtime.py` performs LAD's installer steps and its worker launches by hand, with the commands and environment LAD would use, and prints what came back. It installs under `%LOCALAPPDATA%\Temp\lad-rt`, a root as short as LAD's own, because Windows loads no DLL from a path longer than 259 characters and a build directory is deep; remove that folder afterwards. With the runtime it leaves there:
+
+```powershell
+$runtime = (Get-ChildItem $env:LOCALAPPDATA\Temp\lad-rt\py*\python\bin\python3.exe).FullName
+& $runtime -I -B -m unittest discover -s Apps\LAD\Runtime\tests -v          # the shims
+# LAD's own engine tests, from a copy of LAD's Engine, Scripts and Examples folders:
+$env:PYTHONUTF8 = '1'; & $runtime -m unittest discover -s Engine/tests -v
+```
+
+LAD's Swift tests that build with the real worker, with that installed runtime (`-InstalledRuntime`) and the payload it came from (`-RuntimePayload`). Each test finds the runtime already installed in its own Application Support, through a junction the runner makes and removes:
+
+```powershell
+.\Scripts\test-lad.ps1                       # build LAD's tests
+$env:LAD_RUN_ENGINE_TESTS = '1'
+$env:WSU_VIRTUAL_EXECUTABLES = '/bin/sh=C:\Program Files\Git\bin\sh.exe;/usr/bin/python3=C:\Program Files\Python312\python.exe'
+.\Scripts\run-lad-tests.ps1 -Filter '^LADTests\.(EngineServiceTests|CADRuntimeManagerTests)/' `
+    -RuntimePayload Apps\LAD\Runtime\build\payload `
+    -InstalledRuntime (Get-ChildItem $env:LOCALAPPDATA\Temp\lad-rt\py* -Directory).FullName
+```
+
+`CADRuntimeManagerTests/testOfflineInstallationCoalescesAndSurvivesPayloadRemoval` runs LAD's own installer on the payload, in a folder of its own about 130 characters deep in the test's temporary directory. With the 20-character identifier (`build_runtime.py`, requirement 1) the installation, its warm-up and the offline reinstallation complete there. The test still fails three checks: it looks for bytecode under `python/lib/python3.14/site-packages`, macOS's layout; it expects `pyvenv.cfg` to hold `home` in the Mac form, which LAD's adapter writes in Windows' form; and a few modules whose bytecode path, with the suffix of the temporary file Python writes it through first, passes 259 characters there are compiled again. Under `%LOCALAPPDATA%\LAD\Runtimes` nothing comes near the limit: the loader fails only when the installation's folder is longer than about 152 characters.
+
+### A Python process that hangs
+
+With `LAD_RUNTIME_DUMP_STACKS_AFTER=<seconds>` in its environment, every Python of this runtime writes the stacks of all its threads to standard error each time that many seconds pass, until it exits (`faulthandler.dump_traceback_later(..., repeat=True)`, set up by `sitecustomize`). Nothing sets it by default. It reaches a process only through its environment: set it in the shell that runs LAD's engine tests (`$env:LAD_RUNTIME_DUMP_STACKS_AFTER = '120'`) and it reaches the test runner and every child a test starts with the inherited environment; a child given an explicit environment, as LAD gives its worker, does not see it unless that environment names it. Where standard error goes nowhere (a `pythonw` process), nothing is written.

@@ -1,0 +1,33 @@
+# Tests that Scripts\run-lad-tests.ps1 does not run, one per line:
+#
+#     LADTests.<Class>/<testName>   # why
+#
+# A test belongs here when running it on a developer's desktop would do
+# something outside its own sandbox folder: move the pointer, type, capture
+# the screen, or leave files elsewhere. A test that merely fails or traps does
+# not belong here; the run records those.
+#
+# The one other kind: tests that make a symbolic link. Windows lets an
+# ordinary account make one only in Developer Mode, and links are not a
+# customary Windows construction, so these are not run (the user's decision,
+# 2026-12-01). LAD itself makes none.
+
+LADTests.AppStateRequestQueueTests/testCapturedSymlinkReferenceSurvivesRemovalOrRetargetingAcrossSaveAndReopen   # makes a symbolic link
+LADTests.CADAgentToolsTests/testWorkspaceRejectsTraversalLinksAndKeepsAtomicWritesInsideItsRoot   # makes a symbolic link
+LADTests.CADAgentVersionToolsTests/testHistoryStagingCannotFollowWorkspaceDirectoryLinksAndBuildContextsDoNotFallBack   # makes a symbolic link
+LADTests.CodexAppServerJobTests/testUnsafeOrUnavailableImageViewsKeepMetadataWithoutFailingTheTask   # makes a symbolic link
+LADTests.CodexConversationContinuityTests/testLADRestagesItsOwnFoldersForEveryRequest   # makes a symbolic link
+LADTests.CodexExecutableDiscoveryTests/testExplicitExecutableAndSymlinkAreResolvedWithoutChoosingAnotherInstallation   # makes a symbolic link
+LADTests.EngineArtifactTests/testReplacingTheOutputFolderWithASymlinkCannotReadAnOutsideAsset   # makes a symbolic link
+LADTests.EngineArtifactTests/testSymbolicLinksHardLinksAndPipesAreRejectedWithoutFollowingThem   # makes a symbolic link
+LADTests.EngineBuildArtifactsTests/testUnmarkedAndSymlinkedDirectoriesArePreserved   # makes a symbolic link
+LADTests.EngineFailureDiagnosticTests/testFailureReportsNeverFollowSymbolicOrHardLinks   # makes a symbolic link
+LADTests.ImageAttachmentStorageTests/testFoldersWithImageSuffixesRemainPathDrops   # makes a symbolic link
+LADTests.ProjectAutosaveStoreTests/testEstablishedProjectRejectsReplacementSaveFolderSymlink   # makes a symbolic link
+LADTests.ProjectFolderIconTests/testDocumentsAndSymlinksNeverReceiveIconMetadata   # makes a symbolic link
+LADTests.ProjectPackageTests/testBusyPackageDoesNotBlockOtherDesignsAndSamePackageOperationsWait   # makes a symbolic link
+LADTests.ProjectPackageTests/testRejectsOldFilesCorruptReferencesAndSymlinkAssets   # makes a symbolic link
+LADTests.RecentProjectsTests/testSymlinkAliasesShareOneEntryWithoutReadingProjectContents   # makes a symbolic link
+LADTests.STEPIndividualExportTests/testApprovedReplacementHandlesFilesAndSymlinksWithoutChangingLinkTargets   # makes a symbolic link
+LADTests.STEPIndividualExportTests/testExistingFolderFileAndSymlinkRemainUntouched   # makes a symbolic link
+LADTests.SaveNewStorageTests/testSaveNewCannotReplaceOriginalThroughPathOrIdentity   # makes a symbolic link
