@@ -1,10 +1,14 @@
 # Rehearses, on the real LAD window, the whole path a request to Claude takes,
 # with a stand-in program in Claude's place (ClaudeStandIn.cs): README.md.
 #
-#   .\Apps\LAD\Rehearsal\rehearse.ps1 [-Scenario build|permission|hold|wrapped] [-Fresh]
-#                                     [-Exe <LAD.exe>] [-Upstream <LAD's checkout>] [-Payload <runtime payload>]
+#   .\Rehearsal\rehearse.ps1 [-Scenario build|permission|hold|wrapped] [-Fresh] [-WinSwiftUI <checkout>]
+#                            [-Exe <LAD.exe>] [-Upstream <LAD's checkout>] [-Payload <runtime payload>]
 #
-# It runs LAD through Scripts\snapshot-app.ps1, in the bridge's background
+# -WinSwiftUI defaults to the checkout beside this recipe; -Exe and -Upstream
+# to the LAD.exe and checkout its Scripts\build-app.ps1 made, and -Payload to
+# this recipe's Runtime\build\payload.
+#
+# It runs LAD through WinSwiftUI's Scripts\snapshot-app.ps1, in the bridge's background
 # mode, and does what a person would: checks that the program LAD started for
 # its model list is the stand-in and nothing else, chooses Opus 5.5 and
 # Medium in LAD's own menu, types a prompt, sends it, and waits for the
@@ -34,8 +38,8 @@
 #
 # One more scenario contacts the real service, once:
 #
-#   .\Apps\LAD\Rehearsal\rehearse.ps1 -Scenario real -SpendTheOneRealPrompt -RealCli <claude.exe>
-#                                     [-Prompt <text>] [-Model <name>] [-Effort <name>]
+#   .\Rehearsal\rehearse.ps1 -Scenario real -SpendTheOneRealPrompt -RealCli <claude.exe>
+#                            [-Prompt <text>] [-Model <name>] [-Effort <name>]
 #
 # It is `wrapped` with the real CLI behind the wrapper and no stand-in: LAD
 # boxed, the CLI given the user's profile. It sends one prompt and never a
@@ -46,6 +50,7 @@
 # effort, and it refuses a permission question.
 param(
     [ValidateSet('build', 'permission', 'hold', 'wrapped', 'real')][string]$Scenario = 'build',
+    [string]$WinSwiftUI = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'WinSwiftUI'),
     [string]$Exe,
     [string]$Upstream,
     [string]$Payload,
@@ -75,13 +80,13 @@ if ($real) {
     $Prompt = 'Make a 20 mm cube with a 6 mm hole through it.'
     $Model = 'Opus 5.5'; $Effort = 'Medium'
 }
-$repository = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$repository = (Resolve-Path $WinSwiftUI).Path
 if (-not $Exe) { $Exe = Join-Path $repository 'Apps\LAD\.build\x86_64-unknown-windows-msvc\debug\LAD.exe' }
 if (-not $Upstream) { $Upstream = Join-Path $repository 'Apps\LAD\Upstream' }
-if (-not $Payload) { $Payload = Join-Path $repository 'Apps\LAD\Runtime\build\payload' }
-if (-not (Test-Path $Exe)) { throw "$Exe is not built (Scripts\build-lad.ps1)" }
-if (-not (Test-Path (Join-Path $Upstream 'Engine\worker.py'))) { throw "LAD's Engine is not at $Upstream (in a worktree: -Upstream <main checkout>\Apps\LAD\Upstream)" }
-if (-not (Test-Path (Join-Path $Payload 'manifest.json'))) { throw "no runtime payload at $Payload (Apps\LAD\Runtime\build-runtime.ps1)" }
+if (-not $Payload) { $Payload = Join-Path (Split-Path -Parent $PSScriptRoot) 'Runtime\build\payload' }
+if (-not (Test-Path $Exe)) { throw "$Exe is not built (WinSwiftUI's Scripts\build-app.ps1 <this recipe>)" }
+if (-not (Test-Path (Join-Path $Upstream 'Engine\worker.py'))) { throw "LAD's Engine is not at $Upstream" }
+if (-not (Test-Path (Join-Path $Payload 'manifest.json'))) { throw "no runtime payload at $Payload (Runtime\build-runtime.ps1)" }
 
 # MARK: The run's own folders
 

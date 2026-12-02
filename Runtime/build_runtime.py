@@ -47,7 +47,7 @@ its code fixes the payload's shape. Each requirement, and how it is met:
     `<home>\\python.exe`, so the archive has python/bin/python.exe as well as
     python3.exe (the same bytes). `home` is LAD's URL.path, which inside LAD
     is a Mac app's form, `/C:/Users/...`; LAD's adapter writes the file's
-    paths in Windows' form, `C:/Users/...` (Apps/LAD/Overlay/VirtualEnvironment.swift),
+    paths in Windows' form, `C:/Users/...` (the recipe's Overlay/VirtualEnvironment.swift),
     which the redirector and Python accept.
  6. It deletes files in venv/bin named `activate*` and `Activate.ps1`. Those are
     what venv puts there besides python.exe, pythonw.exe and deactivate.bat.
@@ -360,7 +360,7 @@ def prepare(lad, build, archive, keep_expanded=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--lad", required=True, type=Path, help="LAD's checkout (Apps/LAD/Upstream); read only")
+    parser.add_argument("--lad", required=True, type=Path, help="LAD's checkout (WinSwiftUI's Apps/LAD/Upstream); read only")
     parser.add_argument("--build", required=True, type=Path, help="the build directory (ignored by git)")
     parser.add_argument("--archive", required=True, type=Path, help="the standalone Python archive, already downloaded")
     parser.add_argument("--fetch-only", action="store_true", help="download and check the wheels, then stop")

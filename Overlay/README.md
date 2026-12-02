@@ -1,7 +1,8 @@
 # LAD overlay
 
-Swift files here are compiled into the LAD module only. Nothing under
-`../Upstream` is ever edited.
+Swift files here are compiled into the LAD module only (WinSwiftUI's build
+takes a recipe's `Overlay` folder by its name). LAD's own sources are never
+edited.
 
 | File | What it pins, and why |
 | --- | --- |

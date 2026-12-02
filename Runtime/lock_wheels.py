@@ -92,7 +92,7 @@ def lock(lad):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("lad", type=Path, help="LAD's checkout (Apps/LAD/Upstream)")
+    parser.add_argument("lad", type=Path, help="LAD's checkout (WinSwiftUI's Apps/LAD/Upstream)")
     parser.add_argument("--output", type=Path, default=Path(__file__).with_name("runtime-wheels-win_amd64.json"))
     arguments = parser.parse_args()
     wheels = lock(arguments.lad)

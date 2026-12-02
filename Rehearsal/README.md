@@ -2,13 +2,13 @@
 
 A request to an agent crosses more of the shim than anything else LAD does: the launcher, the agent's command line and environment, the `lad` MCP server under LAD's runtime Python, LAD's tool bridge, the sandboxed worker, the viewport and the conversation. This folder runs that whole path on the real LAD window with a program standing in for Claude Code, so that it can be checked without an agent, an account or a prompt sent anywhere. Run it before a release, and before any run with the real CLI.
 
+With LAD built by the WinSwiftUI checkout beside this recipe (`Scripts\build-app.ps1 <this recipe>`, which also builds the CAD runtime's payload), from this recipe's folder:
+
 ```powershell
-.\Scripts\build-lad.ps1
-.\Apps\LAD\Runtime\build-runtime.ps1          # once: the CAD runtime's payload
-.\Apps\LAD\Rehearsal\rehearse.ps1 -Scenario wrapped
+.\Rehearsal\rehearse.ps1 -Scenario wrapped
 ```
 
-In a worktree, give `-Upstream <main>\Apps\LAD\Upstream` and `-Payload <main>\Apps\LAD\Runtime\build\payload`. Exit code 0 means every check passed. The pictures, the lists of the window's controls, `run.txt` and `checks.txt` are in `%LOCALAPPDATA%\Temp\lad-rehearsal\out\<time>-<scenario>`; what LAD's Claude was given is in `...\lad-rehearsal\agent\record`.
+For a WinSwiftUI checkout elsewhere, a git worktree for one, give `-WinSwiftUI <checkout>`. Exit code 0 means every check passed. The pictures, the lists of the window's controls, `run.txt` and `checks.txt` are in `%LOCALAPPDATA%\Temp\lad-rehearsal\out\<time>-<scenario>`; what LAD's Claude was given is in `...\lad-rehearsal\agent\record`.
 
 | File | What it is |
 | --- | --- |
