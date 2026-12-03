@@ -1,5 +1,5 @@
-# Writes LAD's application icon as a Windows .ico file, for WinSwiftUI's
-# Scripts\package-app.ps1 (the recipe's Icon).
+# Writes LAD's application icon as a Windows .ico file: the recipe's Icon,
+# which WinSwiftUI links into every LAD.exe it builds or packages.
 #
 # LAD keeps no picture of its icon. Its Scripts/make-icon.swift draws one when
 # LAD.app is built: the SF Symbol "cube.transparent.fill" in LAD's accent gold,
