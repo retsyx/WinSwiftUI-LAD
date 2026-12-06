@@ -3,7 +3,7 @@
 # The keys are described in WinSwiftUI's Scripts\app.ps1.
 @{
     Source = 'https://github.com/retsyx/LAD'
-    Commit = 'd67feb37da0a22f7033e8de2e88eff08a9ecbbf1'
+    Commit = '6612179087016b6cc8c8e3cab51bc6166c6aa8ae'
     # It stops the build on anything but Apple Silicon.
     Exclude = @('Platform.swift')
     InfoPlist = 'Scripts\Info.plist'
