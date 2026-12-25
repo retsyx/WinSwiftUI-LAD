@@ -4,11 +4,13 @@
 
 LAD's own engine tests cover the agent server's use of the shims; these cover
 what those do not: that the rest of the runtime does not see the macOS names,
-what happens to links, the file size limit, which process writes paths in
-Foundation's form and that nothing else about pathlib changes there, and the
-stack dumps on a timer.
+what happens to links, the locks the agent server shares with the app and what
+it waits for, the file size limit, which process writes paths in Foundation's
+form and that nothing else about pathlib changes there, and the stack dumps on
+a timer.
 """
 import _winapi
+import ctypes
 import errno
 import importlib.util
 import json
@@ -27,13 +29,24 @@ import unittest
 # The macOS names exist only for code in a file called agent_server.py, so the
 # tests reach them through one.
 AGENT_SERVER = textwrap.dedent("""
-    import os, select
+    import fcntl, os, select
     def names():
         return {"O_DIRECTORY": os.O_DIRECTORY, "O_NOFOLLOW": os.O_NOFOLLOW, "O_CLOEXEC": os.O_CLOEXEC,
                 "O_NONBLOCK": os.O_NONBLOCK, "kqueue": select.kqueue, "kevent": select.kevent,
+                "fcntl": fcntl, "READ": select.KQ_FILTER_READ,
                 "VNODE": select.KQ_FILTER_VNODE, "PROC": select.KQ_FILTER_PROC, "ADD": select.KQ_EV_ADD,
                 "CLEAR": select.KQ_EV_CLEAR, "ONESHOT": select.KQ_EV_ONESHOT, "WRITE": select.KQ_NOTE_WRITE,
                 "EXIT": select.KQ_NOTE_EXIT}
+""")
+FUNLOCK = 0x100   # NOTE_FUNLOCK; Python's select has no name for it
+
+# Holds a lock through the general way in, as another process would: path, LOCK_ operation.
+HOLDER = textwrap.dedent("""
+    import os, sys, lad_agent_posix as posix
+    descriptor = posix.open(sys.argv[1], os.O_RDONLY)
+    posix.flock(descriptor, int(sys.argv[2]))
+    print("held", flush=True)
+    sys.stdin.read()
 """)
 
 
@@ -76,7 +89,7 @@ class ShimTests(unittest.TestCase):
 
     def test_the_rest_of_the_runtime_does_not_see_the_macos_names(self):
         for module, name in [(os, "O_DIRECTORY"), (os, "O_NOFOLLOW"), (os, "O_CLOEXEC"), (os, "O_NONBLOCK"),
-                             (select, "kqueue"), (select, "kevent"), (select, "KQ_FILTER_VNODE")]:
+                             (select, "kqueue"), (select, "kevent"), (select, "KQ_FILTER_VNODE"), (select, "KQ_FILTER_READ")]:
             self.assertFalse(hasattr(module, name), name)
         self.assertIs(selectors.DefaultSelector, selectors.SelectSelector)
         self.assertNotIn(os.open, os.supports_dir_fd)
@@ -90,6 +103,136 @@ class ShimTests(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.folder)), ["agent_server.py"])
         with self.assertRaises(FileNotFoundError):
             os.unlink(self.folder / "moved.txt")
+
+    def test_fcntl_is_the_agent_servers_alone(self):
+        # The payload's modules that ask for it, imported from the agent server itself, and after it has its own.
+        (self.folder / "agent_server.py").write_text(textwrap.dedent("""
+            import fcntl
+            import fcntl as again, mailbox, pathlib._os, subprocess, xmlrpc.server
+            assert fcntl is again and fcntl.flock and fcntl.LOCK_SH | fcntl.LOCK_NB == 5
+        """))
+        subprocess.run([sys.executable, "-I", "-c", textwrap.dedent("""
+            import importlib, importlib.util, sys
+            sys.path.insert(0, sys.argv[1])
+            import agent_server
+            for module in (agent_server.mailbox, agent_server.pathlib._os, agent_server.subprocess, agent_server.xmlrpc.server):
+                assert module.fcntl is None, module
+            assert "fcntl" not in sys.modules and importlib.util.find_spec("fcntl") is None
+            for attempt in (lambda: __import__("fcntl"), lambda: importlib.import_module("fcntl")):
+                try:
+                    attempt()
+                except ModuleNotFoundError as error:
+                    assert str(error) == "No module named 'fcntl'"
+                else:
+                    raise AssertionError("fcntl was imported")
+        """), str(self.folder)], check=True, env=clean_environment())
+
+    def locked(self, path, operation):
+        """Another process that holds a lock on `path` until it is killed or its input ends."""
+        holder = subprocess.Popen([sys.executable, "-I", "-c", HOLDER, str(path), str(operation)], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, env=clean_environment())
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.communicate)
+        self.assertEqual(holder.stdout.readline().strip(), b"held")
+        return holder
+
+    def end(self, holder):
+        # The interpreter behind a venv's redirector may outlive it by a moment.
+        holder.kill()
+        holder.wait()
+
+    def eventually(self, attempt):
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                return attempt()
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.01)
+
+    def test_locks_exclude_one_another_and_end_with_their_holder(self):
+        flock, SH, EX, NB, UN = (getattr(self.posix["fcntl"], name) for name in ("flock", "LOCK_SH", "LOCK_EX", "LOCK_NB", "LOCK_UN"))
+        (self.folder / "file").write_bytes(b"data")
+        (self.folder / "directory").mkdir()
+        for name in ("file", "directory"):
+            with self.subTest(name=name):
+                path = self.folder / name
+                flags = self.directory_flags if path.is_dir() else os.O_RDONLY | self.posix["O_NOFOLLOW"]
+                one, two = os.open(path, flags), os.open(path, flags)
+                self.addCleanup(os.close, one)
+                self.addCleanup(os.close, two)
+                flock(one, EX)
+                flock(one, EX | NB)   # held already
+                for kind in (SH, EX):
+                    with self.assertRaises(BlockingIOError):
+                        flock(two, kind | NB)
+                flock(one, SH)
+                flock(two, SH | NB)
+                with self.assertRaises(BlockingIOError):
+                    flock(two, EX | NB)
+                flock(two, UN)   # what the refused change left, if anything
+                flock(two, UN)
+                flock(one, UN)
+                flock(two, EX | NB)
+                flock(two, UN)
+                for kind, others in ((EX, (SH, EX)), (SH, (EX,))):
+                    holder = self.locked(path, kind)
+                    for other in others:
+                        with self.assertRaises(BlockingIOError):
+                            flock(one, other | NB)
+                    self.end(holder)
+                    self.eventually(lambda: flock(one, others[0] | NB))
+                    flock(one, UN)
+                holder = self.locked(path, EX)
+                holder.stdin.close()
+                flock(one, EX)   # waits for the holder to end
+                flock(one, UN)
+        with self.assertRaises(OSError):
+            flock(one, SH | EX)
+
+    def test_a_files_lock_ends_with_its_descriptor_and_follows_the_file(self):
+        fcntl = self.posix["fcntl"]
+        root = self.directory(self.folder)
+        # As the agent server hands over a request: renamed while it is open and locked.
+        request = os.open("a.tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL | self.posix["O_NOFOLLOW"], 0o600, dir_fd=root)
+        with os.fdopen(request, "wb") as stream:
+            fcntl.flock(request, fcntl.LOCK_EX)
+            stream.write(b"{}")
+            stream.flush()
+            os.replace("a.tmp", "a.json", src_dir_fd=root, dst_dir_fd=root)
+            with open(self.folder / "a.json", "rb") as reader:
+                self.assertEqual(reader.read(), b"{}")
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        with open(self.folder / "a.json", "rb") as reader:
+            fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+    def test_a_lock_left_with_a_child_counts_by_its_marker(self):
+        # WinSwiftUI's flock marks a lock with an event of this name, which a child it gives the lock to holds alone
+        # once its parent has gone. On a directory the marker is the lock.
+        fcntl = self.posix["fcntl"]
+        create = ctypes.WinDLL("kernel32").CreateEventW
+        create.restype = ctypes.c_void_p
+        for name in ("file", "directory"):
+            with self.subTest(name=name):
+                path = self.folder / name
+                path.mkdir() if name == "directory" else path.write_bytes(b"")
+                descriptor = os.open(path, self.directory_flags if name == "directory" else os.O_RDONLY | self.posix["O_NOFOLLOW"])
+                self.addCleanup(os.close, descriptor)
+                identity = os.stat(path)
+                stem = f"Global\\WSU.flock.{identity.st_dev:x}.{identity.st_ino:032x}"
+                for kind, refused, granted in ((".shared", fcntl.LOCK_EX, fcntl.LOCK_SH), (".exclusive", fcntl.LOCK_SH, None)):
+                    marker = create(None, True, False, stem + kind)
+                    self.assertTrue(marker)
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(descriptor, refused | fcntl.LOCK_NB)
+                    if granted:
+                        fcntl.flock(descriptor, granted | fcntl.LOCK_NB)
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    _winapi.CloseHandle(marker)
+                    fcntl.flock(descriptor, refused | fcntl.LOCK_NB)
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
 
     def test_directory_descriptors_open_create_rename_and_remove(self):
         root = self.directory(self.folder)
@@ -173,6 +316,124 @@ class ShimTests(unittest.TestCase):
             queue.control([kevent(child.pid, filter=self.posix["PROC"], flags=self.posix["ADD"], fflags=self.posix["EXIT"])], 0, 0)
         with self.assertRaises(NotImplementedError):
             queue.control([kevent(watched, filter=-1, flags=self.posix["ADD"])], 0, 0)
+
+    def test_kqueue_reports_a_lock_let_go_of(self):
+        fcntl, kevent = self.posix["fcntl"], self.posix["kevent"]
+        os.mkdir(self.folder / "bridge")
+        watched, other = self.directory(self.folder / "bridge"), self.directory(self.folder / "bridge")
+        for kind in (fcntl.LOCK_EX, fcntl.LOCK_SH):
+            for ending in ("unlocked", "killed"):
+                with self.subTest(kind=kind, ending=ending):
+                    if ending == "killed":
+                        holder = self.locked(self.folder / "bridge", kind)
+                    else:
+                        fcntl.flock(other, kind)
+                    queue = self.posix["kqueue"]()
+                    self.addCleanup(queue.close)
+                    queue.control([kevent(watched, filter=self.posix["VNODE"], flags=self.posix["ADD"] | self.posix["CLEAR"],
+                                          fflags=self.posix["WRITE"] | FUNLOCK)], 0, 0)
+                    self.assertEqual(queue.control(None, 4, 0.7), [])
+                    # A change in the folder is told at once, and apart.
+                    (self.folder / "bridge" / f"{kind}-{ending}").write_text("")
+                    self.assertEqual([event.fflags for event in queue.control(None, 4)], [self.posix["WRITE"]])
+                    if ending == "killed":
+                        self.end(holder)
+                    else:
+                        fcntl.flock(other, fcntl.LOCK_UN)
+                    started = time.monotonic()
+                    self.assertEqual([event.fflags for event in queue.control(None, 4)], [FUNLOCK])
+                    self.assertLess(time.monotonic() - started, 2)
+                    self.assertEqual(queue.control(None, 4, 0.7), [])
+        with self.assertRaises(NotImplementedError):   # a file's lock is not watched
+            descriptor = os.open(self.folder / "agent_server.py", os.O_RDONLY)
+            self.addCleanup(os.close, descriptor)
+            queue.control([kevent(descriptor, filter=self.posix["VNODE"], flags=self.posix["ADD"], fflags=FUNLOCK)], 0, 0)
+
+    def reading(self, body):
+        """A process that watches its standard input, a pipe, and does what `body` says."""
+        (self.folder / "agent_server.py").write_text(textwrap.dedent("""
+            import os, select, sys
+            queue = select.kqueue()
+            queue.control([select.kevent(sys.stdin.fileno(), filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD)], 0, 0)
+            def say(*values):
+                print(*values, flush=True)
+        """) + textwrap.dedent(body))
+        child = subprocess.Popen([sys.executable, "-I", str(self.folder / "agent_server.py")], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, env=clean_environment(), bufsize=0)
+        self.addCleanup(child.stdout.close)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.addCleanup(child.stdin.close)
+        return child
+
+    def test_kqueue_reports_what_a_pipe_holds_and_leaves_it_there(self):
+        child = self.reading("""
+            say("ready", queue.control(None, 4, 0.2))
+            data = b""
+            while True:
+                event, = queue.control(None, 4)
+                again, = queue.control(None, 4)   # level-triggered: what is not read is told again
+                assert event.filter == again.filter == select.KQ_FILTER_READ and event.data == again.data
+                ended = bool(event.flags & select.KQ_EV_EOF)
+                read = os.read(0, 3)
+                assert len(read) == min(event.data, 3) and ended == (not read)
+                if not read:
+                    break
+                data += read
+                say(len(data))
+            say(data)
+            say(os.read(0, 3), len(queue.control(None, 4)))
+        """)
+        self.assertEqual(child.stdout.readline().split(), [b"ready", b"[]"])
+        # Bytes that a text-mode read would change or stop at, one write at a time and then many.
+        child.stdin.write(b"\r\n")
+        self.assertEqual(child.stdout.readline().split(), [b"2"])
+        child.stdin.write(b"\x1a\x00")
+        self.assertEqual(child.stdout.readline().split(), [b"4"])
+        child.stdin.write(b"abcdefgh")
+        child.stdin.close()
+        self.assertEqual([child.stdout.readline().strip() for _ in range(3)], [b"7", b"10", b"12"])
+        self.assertEqual(child.stdout.readline().strip(), repr(b"\r\n\x1a\x00abcdefgh").encode())
+        self.assertEqual(child.stdout.readline().strip(), b"b'' 1")
+        self.assertEqual(child.wait(10), 0)
+
+    def test_nothing_is_lost_between_waiting_for_a_pipe_and_reading_it_blocking(self):
+        # The agent server waits with kqueue during a call and with os.read between calls, on the same pipe.
+        child = self.reading("""
+            import hashlib
+            whole, count, turn = hashlib.sha256(), 0, 0
+            say("ready")
+            while True:
+                turn += 1
+                if turn % 3:
+                    queue.control(None, 4, 0 if turn % 3 == 1 else None)   # leaves its own read out, or waits
+                read = os.read(0, 65536)
+                if not read:
+                    break
+                whole.update(read)
+                count += len(read)
+            say(count, whole.hexdigest())
+        """)
+        self.assertEqual(child.stdout.readline().strip(), b"ready")
+        import hashlib
+        expected, count = hashlib.sha256(), 0
+        for index in range(400):
+            block = bytes((index + offset) % 256 for offset in range(1 + index * 37 % 9000))
+            child.stdin.write(block)
+            expected.update(block)
+            count += len(block)
+            if index % 10 == 0:
+                time.sleep(0.005)   # long enough for the other side to be waiting
+        child.stdin.close()
+        self.assertEqual(child.stdout.readline().split(), [str(count).encode(), expected.hexdigest().encode()])
+        self.assertEqual(child.wait(10), 0)
+
+    def test_a_process_ends_while_its_pipe_is_watched(self):
+        child = self.reading("""
+            say("ready", queue.control(None, 4, 0.1))
+        """)
+        self.assertEqual(child.stdout.readline().split(), [b"ready", b"[]"])
+        self.assertEqual(child.wait(10), 0)   # its input is still open
 
     def test_file_size_limit_keeps_setrlimits_rules(self):
         code = textwrap.dedent("""

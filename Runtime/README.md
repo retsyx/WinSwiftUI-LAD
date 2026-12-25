@@ -53,6 +53,7 @@ WinSwiftUI's `Scripts\package-app.ps1 <this recipe>` copies the payload and the 
 | `prove_runtime.py` | LAD's installer and worker launches, done by hand on the built payload. |
 | `probe_job_write_limit.py` | A measurement of what a job object can do about file size, for the sandbox's design. |
 | `tests\test_shims.py` | What the shims promise, checked on an installed runtime. |
+| `tests\agent_bridge_host.py` | LAD's part in LAD's own tests of the agent server, for Windows: see "Checking a built payload". |
 
 ## Trust
 
@@ -86,7 +87,11 @@ LAD's worker and agent server are written for macOS. Four modules give this Pyth
   In LAD's agent server (`agent_server.py` with `agent-tools.json` beside it) it reads LAD's form the same way, for the `image_path` results LAD writes for it, and converts the server's own JSON in both directions: what it returns to the agent (`reply`) in Windows' form, every path in LAD's form in any string losing its first slash, since the agent opens those paths with its own tools; what it passes LAD (`call`) with a whole Windows drive path in LAD's form, since an agent hands back the paths it was given and LAD takes a path as absolute only if it starts with `/`.
 
   Equality, hashing, ordering and `full_match` still work on pathlib's own string, and a device name (`\\.\pipe\…`, `\\?\…`) keeps its backslashes and is never written in LAD's form; `tests\test_shims.py` runs a battery of pathlib operations with and without the module and requires the same answers but for the separator, and checks the JSON and the reading in the worker, the agent server and another program.
-- **`lad_agent_posix.py`** implements those names: directory descriptors (`os.open(…, dir_fd=…)`, `O_DIRECTORY`, `O_NOFOLLOW`, `os.replace` and `os.unlink` with directory descriptors) and `select.kqueue` for a directory's changes and a process's exit. Windows can do all of this, so it is the real behaviour: a link planted in the workspace is refused, not followed.
+- **`lad_agent_posix.py`** implements those names: directory descriptors (`os.open(…, dir_fd=…)`, `O_DIRECTORY`, `O_NOFOLLOW`, `os.replace` and `os.unlink` with directory descriptors), `fcntl.flock`, and `select.kqueue` for a directory's changes, a process's exit, what a pipe holds and a directory's lock let go of. Windows can do nearly all of this, so it is the real behaviour: a link planted in the workspace is refused, not followed.
+  - The locks are how LAD and the agent server each see that the other is still there: LAD holds one on the bridge folder for as long as it lives, the server one on each request for as long as the agent waits. They are the locks of WinSwiftUI's `flock` (its `Docs/darwin-descriptors.md`; `Sources/Darwin/Locks.swift`), and both sides must keep to one protocol: on a file, a byte locked at a fixed offset far beyond its end, and any marker a child process was left with; on a directory, of which Windows locks no bytes, the marker alone, a named event made from the folder's identity.
+  - Windows announces the end of a named event to nobody, so a lock on a directory is looked at twice a second, only while a call waits for LAD (about 30 µs a look). The server learns that LAD has ended within half a second. Everything else it waits for reaches it as an event.
+  - Standard input is watched by a thread that reads no bytes from it, a read that ends when there is something to read and takes nothing out. While it is out, every other call on that pipe waits behind it, so nothing else may ask the pipe anything.
+  - `import fcntl` works in `agent_server.py` alone. Python's own `pathlib`, `subprocess`, `mailbox` and `xmlrpc.server` try it, and take it to mean POSIX.
 - **`resource.py`** gives `RLIMIT_FSIZE`, the worker's bound on the size of any file an agent-written program writes. Windows has no such limit, and this is the one place where the real behaviour is not available. The module keeps the limit and ends the process when a file it can see has passed it; it cannot refuse the write, and the program it bounds could stop it. The bound that cannot be evaded has to be set from outside the process, by the sandbox.
 
 ## What the launcher must do
@@ -117,8 +122,11 @@ $python = (Get-ChildItem Runtime\build\driver-*\python\python.exe).FullName
 $runtime = (Get-ChildItem $env:LOCALAPPDATA\Temp\lad-rt\py*\python\bin\python3.exe).FullName
 & $runtime -I -B -m unittest discover -s Runtime\tests -v          # the shims
 # LAD's own engine tests, from a copy of LAD's Engine, Scripts and Examples folders:
+Copy-Item <this recipe>\Runtime\tests\agent_bridge_host.py Engine\tests
 $env:PYTHONUTF8 = '1'; & $runtime -m unittest discover -s Engine/tests -v
 ```
+
+The file copied over LAD's own of that name plays LAD's part in the tests of the agent server: LAD's imports `fcntl`, which this runtime shows to `agent_server.py` alone.
 
 LAD's Swift tests that build with the real worker, with that installed runtime (`InstalledRuntime`) and the payload it came from (`RuntimePayload`), which WinSwiftUI's test runner hands the recipe's `Tests\setup.ps1`. Each test finds the runtime already installed in its own Application Support, through a junction the runner makes and removes. From WinSwiftUI:
 
