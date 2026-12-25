@@ -4,8 +4,10 @@
 @{
     Source = 'https://github.com/retsyx/LAD'
     Commit = '2cffbf798465732a5b6872eee447c449898044c2'
-    # It stops the build on anything but Apple Silicon.
-    Exclude = @('Platform.swift')
+    # Platform.swift stops the build on anything but Apple Silicon.
+    # EngineProcessGuard.swift starts every engine process through /bin/sh;
+    # Overlay\EngineProcessEnding.swift takes its place.
+    Exclude = @('Platform.swift', 'EngineProcessGuard.swift')
     InfoPlist = 'Scripts\Info.plist'
     # The CAD runtime and LAD's engine beside LAD.exe, where LAD finds them.
     AfterBuild = 'Runtime\after-build.ps1'

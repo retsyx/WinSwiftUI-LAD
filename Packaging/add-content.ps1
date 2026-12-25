@@ -10,7 +10,7 @@
 # Contents/Resources:
 #
 #   Engine\        the files build-app.sh copies: the worker, the assembly
-#                  motion module, the agent server and its tool list, the
+#                  motion and taper modules, the agent server and its tool list, the
 #                  sandbox profile, the requirements lock, the mesh modules
 #                  and their manual
 #   CADRuntime\    manifest.json and payload.tar.gz, the Windows payload built
@@ -44,7 +44,7 @@ $resources = Join-Path $Package 'Contents\Resources'
 $engine = Join-Path $resources 'Engine'
 New-Item -ItemType Directory -Force $engine | Out-Null
 $engineSource = Join-Path $Upstream 'Engine'
-$engineFiles = @('worker.py', 'assembly_motion.py', 'agent_server.py', 'agent-tools.json', 'script.sb',
+$engineFiles = @('worker.py', 'assembly_motion.py', 'tapers.py', 'agent_server.py', 'agent-tools.json', 'script.sb',
                  'requirements-lock.txt', 'mesh-api.md') +
                @(Get-ChildItem $engineSource -File -Filter 'mesh_*.py' | ForEach-Object Name)
 foreach ($name in $engineFiles) { Copy-Item -LiteralPath (Join-Path $engineSource $name) (Join-Path $engine $name) }
