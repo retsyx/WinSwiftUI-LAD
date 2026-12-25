@@ -20,12 +20,17 @@ library.
 
 3. LAD's agent server gets the macOS names it is written against.
    Engine/agent_server.py uses os.O_DIRECTORY, os.O_NOFOLLOW, os.O_CLOEXEC,
-   os.O_NONBLOCK, select.kqueue and select.kevent, and passes directory
-   descriptors to os.open, os.replace and os.unlink. lad_agent_posix implements
-   them for Windows. Two rules keep the rest of the runtime as Windows Python is:
+   os.O_NONBLOCK, select.kqueue and select.kevent, imports fcntl, and passes
+   directory descriptors to os.open, os.replace and os.unlink. lad_agent_posix
+   implements them for Windows. Three rules keep the rest of the runtime as
+   Windows Python is:
      * The names exist only for code in a file named agent_server.py. Other
        code that asks whether Python has O_NOFOLLOW or kqueue (tempfile and
        selectors do) is told that it has not, which is what it is built for.
+     * `import fcntl` works in that file alone. Other modules (pathlib, mailbox
+       and xmlrpc.server among them) take it to mean that they are on POSIX.
+       The import finder that answers comes last, so it is asked only for a
+       module that nothing else has, and sys.modules never holds an fcntl.
      * os.open, os.replace and os.unlink go to lad_agent_posix only when given
        a directory descriptor or one of those flags, both of which Windows
        Python refuses. Every call it accepts today is passed on untouched.
@@ -116,9 +121,13 @@ if not sys.flags.utf8_mode and (sys.flags.ignore_environment or "PYTHONIOENCODIN
 _POSIX_FLAGS = 0x03000000   # lad_agent_posix.O_DIRECTORY | O_NOFOLLOW; no flag of the C runtime uses these bits
 
 
+def _is_agent_server(frame):
+    return os.path.basename(frame.f_code.co_filename) == "agent_server.py"
+
+
 def _for_agent_server(module, names):
     def __getattr__(name):
-        if name in names and os.path.basename(sys._getframe(1).f_code.co_filename) == "agent_server.py":
+        if name in names and _is_agent_server(sys._getframe(1)):
             import lad_agent_posix
             return getattr(lad_agent_posix, name)
         raise AttributeError(f"module {module.__name__!r} has no attribute {name!r}")
@@ -126,8 +135,36 @@ def _for_agent_server(module, names):
 
 
 _for_agent_server(os, {"O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC", "O_NONBLOCK"})
-_for_agent_server(select, {"kqueue", "kevent", "KQ_FILTER_VNODE", "KQ_FILTER_PROC", "KQ_EV_ADD", "KQ_EV_DELETE",
-                           "KQ_EV_ONESHOT", "KQ_EV_CLEAR", "KQ_NOTE_WRITE", "KQ_NOTE_EXIT"})
+_for_agent_server(select, {"kqueue", "kevent", "KQ_FILTER_READ", "KQ_FILTER_VNODE", "KQ_FILTER_PROC", "KQ_EV_ADD",
+                           "KQ_EV_DELETE", "KQ_EV_ONESHOT", "KQ_EV_CLEAR", "KQ_EV_EOF", "KQ_NOTE_WRITE", "KQ_NOTE_EXIT"})
+
+
+class _AgentServerFcntl:
+    """The import finder, and loader, of the agent server's fcntl."""
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name != "fcntl":
+            return None
+        importer = sys._getframe(1)
+        while importer and importer.f_code.co_filename.startswith("<frozen importlib"):
+            importer = importer.f_back
+        if not importer or not _is_agent_server(importer):
+            return None
+        from importlib.machinery import ModuleSpec
+        # The import system enters a module in sys.modules under its spec's name, not the one it was asked for.
+        return ModuleSpec("lad_agent_posix.fcntl", _AgentServerFcntl)
+
+    @staticmethod
+    def create_module(spec):
+        import lad_agent_posix
+        return lad_agent_posix.fcntl
+
+    @staticmethod
+    def exec_module(module):
+        pass
+
+
+sys.meta_path.append(_AgentServerFcntl)
 
 _open, _replace, _unlink = os.open, os.replace, os.unlink
 
