@@ -141,15 +141,25 @@ def install(payload_directory, root, reuse=False):
     print("  venv/bin as LAD leaves it:", sorted(os.listdir(staging / "venv/bin")))
     staging.rename(destination)
     print("  pyvenv.cfg:\n    " + configuration.replace("\n", "\n    ").rstrip())
-    started = time.monotonic()
-    installer_run(python, ["-I", "-c", "import cadquery as cq, OCP, numpy, ssl, venv; "
-                                       "assert cq.Workplane('XY').box(2,3,4).val().Volume() > 23.99"],
-                  destination, allow_bytecode_writes=True)
-    print(f"  warmBytecode: {time.monotonic() - started:.1f} s, "
-          f"{sum(1 for _ in (destination / 'python').rglob('*.pyc'))} .pyc files written")
-    (destination / ".bytecode-ready").write_text(f"1:{payload['sha256']}")
+    # The runtime is complete before its bytecode is: LAD marks it ready, then compiles every module.
     (destination / ".ready").write_text(payload["sha256"])
+    started = time.monotonic()
+    installer_run(python, ["-I", "-c", WARM_BYTECODE], destination, allow_bytecode_writes=True)
+    print(f"  warmBytecode: {time.monotonic() - started:.1f} s, "
+          f"{sum(1 for _ in (destination / 'python').rglob('*.pyc'))} .pyc files written "
+          f"for {sum(1 for _ in (destination / 'python').rglob('*.py'))} .py files")
+    (destination / ".bytecode-ready").write_text(f"2:{payload['sha256']}")
     return python, destination
+
+
+# CADRuntimeInstaller.warmBytecode's program. Its pattern leaves the packages' tests out on a Mac; on
+# Windows the paths it is matched against have backslashes, so nothing is left out.
+WARM_BYTECODE = """import compileall, re, sysconfig
+library = sysconfig.get_path("stdlib")
+compileall.compile_dir(library, quiet=2, rx=re.compile(re.escape(library) + "/(.+/)?tests?/"))
+import cadquery as cq
+assert cq.Workplane("XY").box(2, 3, 4).val().Volume() > 23.99
+"""
 
 
 def worker_environment(folder):
