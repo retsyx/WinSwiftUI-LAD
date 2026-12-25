@@ -90,7 +90,7 @@ sys.path.insert(0, str(RUNTIME))
 from audit_runtime import audit_runtime, version_resource  # noqa: E402
 
 TRIPLE = "x86_64-pc-windows-msvc"
-SHIMS = ["sitecustomize.py", "resource.py", "lad_agent_posix.py", "lad_worker_paths.py"]
+SHIMS = ["sitecustomize.py", "resource.py", "lad_agent_posix.py", "lad_worker_paths.py", "lad_engine_posix.py"]
 # Optional plug-ins of upstream packages for tools that are installed
 # separately (commercial solvers, MATLAB) or for a run-time library that is not
 # part of Windows. LAD removes the same ones from its macOS payload. One that
