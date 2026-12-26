@@ -7,7 +7,9 @@
     # Platform.swift stops the build on anything but Apple Silicon.
     # EngineProcessGuard.swift starts every engine process through /bin/sh;
     # Overlay\EngineProcessEnding.swift takes its place.
-    Exclude = @('Platform.swift', 'EngineProcessGuard.swift')
+    # SVGPictureCIDiagnosticTests.swift, which LAD calls temporary, prints how
+    # WebKit draws on LAD's CI, by its private switches, and tests nothing.
+    Exclude = @('Platform.swift', 'EngineProcessGuard.swift', 'SVGPictureCIDiagnosticTests.swift')
     InfoPlist = 'Scripts\Info.plist'
     # The CAD runtime and LAD's engine beside LAD.exe, where LAD finds them.
     AfterBuild = 'Runtime\after-build.ps1'
