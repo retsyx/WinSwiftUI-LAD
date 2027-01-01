@@ -139,6 +139,41 @@ class ClockTests(Folder):
         self.assertAlmostEqual(child, time.monotonic(), delta=5)
         self.assertLessEqual(child, time.monotonic())
 
+    def test_a_thread_that_loses_the_processor_between_the_two_clocks_does_not_make_it_leap_or_step_back(self):
+        import lad_engine_posix
+        # Two clocks of the test's own: Python's, and the system's, which it is 5 s ahead of.
+        ahead, python = 5_000_000_000, [1_000_000_000_000]
+        waits = []
+
+        def system():
+            # What the thread waits before the system's clock is read.
+            python[0] += waits.pop(0) if waits else 0
+            return python[0] - ahead
+
+        real = lad_engine_posix._awake_ns
+        clock = lad_engine_posix._make_clock(lambda: python[0])
+        lad_engine_posix._awake_ns = system
+        self.addCleanup(setattr, lad_engine_posix, "_awake_ns", real)
+        # The clock was made over the real system's clock: its first measure over the test's sets it right.
+        python[0] += 300_000_000
+        clock()
+        last = clock()
+        self.assertEqual(last, python[0] - ahead)
+        for wait in (400_000_000, 0, 700_000_000, 0, 0):
+            python[0] += 260_000_000
+            waits.append(wait)
+            asked = python[0]
+            value = clock()
+            self.assertGreaterEqual(value, last, f"it stepped back after a wait of {wait} ns")
+            # The time it was asked at: the wait that followed is not added to it.
+            self.assertEqual(value, asked - ahead, f"it leapt after a wait of {wait} ns")
+            last = value
+        # Time spent asleep, which Python's clock counts and the system's does not, is still taken out.
+        python[0] += 3_600_000_000_000
+        ahead += 3_600_000_000_000
+        python[0] += 260_000_000
+        self.assertEqual(clock(), python[0] - ahead)
+
 
 class DeadlineTimerTests(Folder):
     def setUp(self):
