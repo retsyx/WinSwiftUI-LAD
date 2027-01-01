@@ -16,13 +16,14 @@
 #   CADRuntime\    manifest.json and payload.tar.gz, the Windows payload built
 #                  by Runtime\build-runtime.ps1, which LAD itself
 #                  installs on first use under %LOCALAPPDATA%\LAD\Runtimes
-#   Examples\      LAD's example designs
 #   LICENSE.txt    LAD's licence
 #
 # Not added: LAD.icns, LADDocument.icns and LADFolder.icns, which LAD looks up
 # in Bundle.main. Windows takes the app's icon from the executable, and with
 # LADFolder.icns present LAD would give every design folder a custom icon
-# through NSWorkspace.setIcon, which the shim does not implement.
+# through NSWorkspace.setIcon, which the shim does not implement. LAD's example
+# designs are not added either: build-app.sh leaves them out, nothing in the
+# app opens them.
 #
 # The payload is this recipe's Runtime\build\payload, which every build of LAD
 # makes (the recipe's AfterBuild). It is copied, never linked, and
@@ -39,7 +40,7 @@ if (-not $Upstream -or -not (Test-Path (Join-Path $Upstream 'Engine\worker.py'))
 }
 $resources = Join-Path $Package 'Contents\Resources'
 
-# MARK: Engine, examples, licence
+# MARK: Engine, licence
 
 $engine = Join-Path $resources 'Engine'
 New-Item -ItemType Directory -Force $engine | Out-Null
@@ -48,7 +49,6 @@ $engineFiles = @('worker.py', 'assembly_motion.py', 'tapers.py', 'agent_server.p
                  'requirements-lock.txt', 'mesh-api.md') +
                @(Get-ChildItem $engineSource -File -Filter 'mesh_*.py' | ForEach-Object Name)
 foreach ($name in $engineFiles) { Copy-Item -LiteralPath (Join-Path $engineSource $name) (Join-Path $engine $name) }
-Copy-Item -Recurse -LiteralPath (Join-Path $Upstream 'Examples') (Join-Path $resources 'Examples')
 Copy-Item -LiteralPath (Join-Path $Upstream 'LICENSE') (Join-Path $resources 'LICENSE.txt')
 
 # MARK: The CAD runtime payload
@@ -132,9 +132,8 @@ try {
 # (Component, Files, Licence, Texts).
 @{ Path = 'Contents\Resources\Engine\'; Description = "LAD's engine: the Python worker, the agent server and its tools, the sandbox profile" }
 @{ Path = 'Contents\Resources\CADRuntime\'; Description = "LAD's CAD runtime ($($manifest.identifier)), which LAD installs on first use under %LOCALAPPDATA%\LAD\Runtimes" }
-@{ Path = 'Contents\Resources\Examples\'; Description = "LAD's example designs" }
 @{ Path = 'Contents\Resources\LICENSE.txt'; Description = "LAD's licence" }
-@{ Component = 'LAD'; Files = 'LAD.exe, LAD_LAD.resources\, Contents\Resources\Engine\, Contents\Resources\Examples\'
+@{ Component = 'LAD'; Files = 'LAD.exe, LAD_LAD.resources\, Contents\Resources\Engine\'
    Licence = 'GNU Affero General Public License 3.0 (source: https://github.com/retsyx/LAD)'
    Texts = @('Contents\Resources\LICENSE.txt') }
 @{ Component = "LAD's CAD runtime: Python $($manifest.pythonVersion) and the distributions LAD pins, for Windows x64"
