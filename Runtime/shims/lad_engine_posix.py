@@ -529,21 +529,36 @@ def _awake_ns():
 def _make_clock(python_ns):
     """monotonic_ns over Python's own clock `python_ns`, less what that is ahead of the system's by."""
     import ctypes
+    import threading
     _awake_ns.read = ctypes.WinDLL("kernelbase").QueryUnbiasedInterruptTimePrecise
     _awake_ns.read.argtypes, _awake_ns.read.restype = [ctypes.POINTER(ctypes.c_ulonglong)], None
-    # What Python's clock is ahead by, and when that was last measured (by Python's clock).
-    state = [python_ns() - _awake_ns(), python_ns()]
+    # What Python's clock is ahead by, when that was last measured (by Python's clock), and the last value given.
+    state = [python_ns() - _awake_ns(), python_ns(), 0]
+    lock = threading.Lock()
 
     def monotonic_ns():
-        now = python_ns()
-        if now - state[1] > 250_000_000:
-            ahead = now - _awake_ns()
-            # Less than a millisecond is the two readings' own spread: taking
-            # it would let this clock step back. More is time spent asleep.
-            if abs(ahead - state[0]) > 1_000_000:
-                state[0] = ahead
-            state[1] = now
-        return now - state[0]
+        with lock:
+            now = python_ns()
+            if now - state[1] > 250_000_000:
+                # The system's clock is read between two readings of Python's.
+                # A thread that loses the processor between them measures
+                # Python's clock as less ahead than it is, by as long as it
+                # waited, and this clock would leap forward and, at the next
+                # measure, back. Such a measure shows in its spread and is
+                # dropped: the next call measures again.
+                awake = _awake_ns()
+                spread = python_ns() - now
+                if spread <= 100_000:
+                    ahead = now + spread // 2 - awake
+                    # Less than a millisecond is the readings' own spread:
+                    # taking it would let this clock step back. More is time
+                    # spent asleep.
+                    if abs(ahead - state[0]) > 1_000_000:
+                        state[0] = ahead
+                    state[1] = now
+            # Never less than the last value given, whatever a measure did.
+            state[2] = max(state[2], now - state[0])
+            return state[2]
 
     return monotonic_ns
 
