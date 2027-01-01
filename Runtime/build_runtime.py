@@ -138,6 +138,16 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def as_stored(path):
+    """A text file's bytes with the line endings git stores, whichever a checkout gave it.
+
+    The recipe's and LAD's files go into the fingerprint and the payload in
+    this form: git writes them with CRLF in one checkout and LF in the next
+    (core.autocrlf), and the payload's identifier must not tell the two apart.
+    """
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
 def normalized(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
@@ -201,7 +211,7 @@ def fingerprint(lad):
                                          "runtime-wheels-win_amd64.json")]
     files += [RUNTIME / "shims" / name for name in SHIMS]
     files += [lad / "Engine/requirements-lock.txt", lad / "Scripts/check_runtime.py"]
-    return hashlib.sha256(b"".join(path.read_bytes() for path in files)).hexdigest()[:16]
+    return hashlib.sha256(b"".join(as_stored(path) for path in files)).hexdigest()[:16]
 
 
 def environment(scratch):
@@ -295,7 +305,7 @@ def prepare(lad, build, archive, keep_expanded=False):
     for name in SHIMS:
         if (site / name).exists():
             raise RuntimeError(f"A distribution already installs {name}; the shim would replace it.")
-        shutil.copyfile(RUNTIME / "shims" / name, site / name)
+        (site / name).write_bytes(as_stored(RUNTIME / "shims" / name))
     shutil.copyfile(python, home / "python3.exe")
 
     supplied = supply_libraries(home)
@@ -315,7 +325,7 @@ def prepare(lad, build, archive, keep_expanded=False):
     # installed them. LAD uses `python -m` and a fresh venv; remove them all,
     # the ones the standalone build came with included (requirement 8).
     shutil.rmtree(home / "Scripts")
-    shutil.copyfile(lad / "Engine/requirements-lock.txt", expanded / "requirements-lock.txt")
+    (expanded / "requirements-lock.txt").write_bytes(as_stored(lad / "Engine/requirements-lock.txt"))
     wheel_hashes = {wheel["file"]: wheel["sha256"] for wheel in lock}
     (expanded / "wheel-hashes.json").write_text(json.dumps(wheel_hashes, indent=2) + "\n", encoding="utf-8", newline="\n")
 
@@ -335,8 +345,9 @@ def prepare(lad, build, archive, keep_expanded=False):
                             "which is the literal \"arm64\". This payload is for Windows x64: see platform and nativeArchitecture.",
         "platform": "win_amd64", "nativeArchitecture": "x86_64",
         "pythonVersion": source["pythonVersion"], "archive": "payload.tar.gz", "sha256": payload_hash,
-        "buildFingerprint": recipe, "requirementsSHA256": digest(lad / "Engine/requirements-lock.txt"),
-        "wheelLockSHA256": digest(RUNTIME / "runtime-wheels-win_amd64.json"),
+        "buildFingerprint": recipe,
+        "requirementsSHA256": hashlib.sha256(as_stored(lad / "Engine/requirements-lock.txt")).hexdigest(),
+        "wheelLockSHA256": hashlib.sha256(as_stored(RUNTIME / "runtime-wheels-win_amd64.json")).hexdigest(),
         "pythonSourceURL": source[TRIPLE]["url"], "pythonSourceSHA256": source[TRIPLE]["sha256"],
         "nativeAudit": native_audit, "excludedExternalToolPlugins": sorted(native_audit["removed"]),
         "suppliedLibraries": supplied,
