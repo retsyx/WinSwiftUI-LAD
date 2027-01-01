@@ -79,8 +79,8 @@ extension JSONSerialization {
     }
 
     @_disfavoredOverload
-    static func jsonObject(with data: Data, options opt: JSONSerialization.ReadingOptions = []) throws -> Any {
-        let object = try _wsuJSONObject(with: data, options: opt)
+    static func _wsuJSONObject(with data: Data, options opt: JSONSerialization.ReadingOptions = []) throws -> Any {
+        let object = try JSONSerialization.FoundationCompat::_wsuJSONObject(with: data, options: opt)
         return WSUAgentMessageShape.isAgentReply(object) ? _wsuMacFormPaths(in: object) : object
     }
 }
