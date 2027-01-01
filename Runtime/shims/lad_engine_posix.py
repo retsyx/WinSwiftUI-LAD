@@ -48,6 +48,19 @@ fail.
      on to "ignore", and the C runtime's abort then ends the process as it
      does with no handler: a fast failure, status 0xC0000409, which
      WinSwiftUI's launcher reports to the app as SIGABRT, as a Mac does.
+   * In the sandbox, a refusal reads as a Mac's sandbox words it
+     (install(sandboxed=True)). A Mac's sandbox refuses a file with EPERM,
+     "[Errno 1] Operation not permitted: '/path'", and LAD tells its user, and
+     its tests tell, a design that reached outside its folder by those words.
+     WinSwiftUI's sandbox is an AppContainer, where Windows refuses with
+     "access denied" (error 5), which Python words "[WinError 5] Access is
+     denied" or "[Errno 13] Permission denied". So in a worker whose token is
+     an AppContainer's, open, io.open and the os functions a program reaches
+     a file with (lad_worker_paths' READING) raise such a refusal as
+     PermissionError(EPERM, "Operation not permitted", path). Nothing else
+     changes: another error of Windows' that Python also makes a
+     PermissionError, a file in use (error 32) for one, stays what it is, and
+     outside a sandbox access denied stays Windows' own.
    * a fault shows no dialog and leaves the process waiting for nobody.
 
 3. The deadline timer, for code in a file named mesh_tools.py (system_library()).
@@ -235,7 +248,48 @@ def unregister(signum):
     return False
 
 
-def install():
+def refused_as_a_mac(error):
+    """The error a Mac's sandbox raises where Windows refused access: `error` itself if it is not that refusal."""
+    import errno
+    if not isinstance(error, PermissionError):
+        return error
+    code = getattr(error, "winerror", None)
+    if code != 5 and not (code is None and error.errno == errno.EACCES):
+        return error
+    # Without the fourth argument, Windows' own code: with it, even None, the text would name one.
+    refused = PermissionError(errno.EPERM, "Operation not permitted", error.filename)
+    if error.filename2 is not None:
+        refused.filename2 = error.filename2
+    return refused
+
+
+def _install_refusals():
+    """open, io.open and the os functions of lad_worker_paths' READING word a refusal as a Mac's sandbox does."""
+    import builtins
+    import functools
+    import io
+    import lad_worker_paths
+
+    def worded(function):
+        @functools.wraps(function)
+        def call(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            except PermissionError as error:
+                refused = refused_as_a_mac(error)
+                if refused is error:
+                    raise
+                raise refused from error
+        return call
+
+    builtins.open = io.open = worded(builtins.open)
+    for table in (lad_worker_paths.READING, lad_worker_paths.READING_TWO):
+        for module, names in table.items():
+            for name in names:
+                setattr(module, name, worded(getattr(module, name)))
+
+
+def install(sandboxed=False):
     """Gives LAD's worker, the process this is called in, parts 1 and 2."""
     global _os_open
     import faulthandler
@@ -263,6 +317,9 @@ def install():
         msvcrt.SetErrorMode(msvcrt.SEM_FAILCRITICALERRORS | msvcrt.SEM_NOGPFAULTERRORBOX | msvcrt.SEM_NOOPENFILEERRORBOX)
     except (ImportError, AttributeError, OSError):
         pass
+    # After os.open has become this module's: the wording is the outermost layer.
+    if sandboxed:
+        _install_refusals()
 
 
 # MARK: 3. The deadline timer

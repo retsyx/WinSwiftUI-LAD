@@ -262,7 +262,7 @@ if _in_app_container():
 _program = sys.argv[0] if getattr(sys, "argv", None) else ""
 if os.path.basename(_program) == "worker.py" and os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(_program)), "script.sb")):
     import lad_engine_posix
-    lad_engine_posix.install()
+    lad_engine_posix.install(sandboxed=_in_app_container())
 
 
 # 8. ctypes.CDLL(None), for code in a file named mesh_tools.py, once something imports ctypes.

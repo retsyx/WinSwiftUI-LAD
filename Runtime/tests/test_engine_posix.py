@@ -311,5 +311,44 @@ class WorkerTests(Folder):
         self.assertIn("Fatal Python error: Aborted", text)
 
 
+class RefusalTests(Folder):
+    def test_access_denied_becomes_a_macs_refusal_and_nothing_else_does(self):
+        import errno
+        import lad_engine_posix
+        denied = PermissionError(errno.EACCES, "Access is denied", "C:/outside/request.json", 5)
+        refused = lad_engine_posix.refused_as_a_mac(denied)
+        self.assertEqual((type(refused), refused.errno, str(refused)),
+                         (PermissionError, errno.EPERM, "[Errno 1] Operation not permitted: 'C:/outside/request.json'"))
+        plain = PermissionError(errno.EACCES, "Permission denied", "C:/outside")
+        self.assertEqual(str(lad_engine_posix.refused_as_a_mac(plain)), "[Errno 1] Operation not permitted: 'C:/outside'")
+        moved = PermissionError(errno.EACCES, "Access is denied", "C:/a", 5, "C:/outside/b")
+        self.assertEqual(str(lad_engine_posix.refused_as_a_mac(moved)), "[Errno 1] Operation not permitted: 'C:/a' -> 'C:/outside/b'")
+        # A file in use is a PermissionError on Windows too, and no refusal.
+        for other in (PermissionError(errno.EACCES, "in use", "C:/x", 32), FileNotFoundError(errno.ENOENT, "none", "C:/x"), ValueError("x")):
+            self.assertIs(lad_engine_posix.refused_as_a_mac(other), other)
+
+    def test_a_sandboxed_workers_file_calls_word_it_so_and_no_other_program_does(self):
+        # Opening a folder as a file is refused with "permission denied" outside a sandbox too: the one
+        # refusal a test has without one.
+        program = textwrap.dedent("""
+            import os, sys
+            for call in (lambda: open(sys.argv[1]), lambda: os.open(sys.argv[1], os.O_RDONLY)):
+                try:
+                    call()
+                except OSError as error:
+                    print(type(error).__name__, error.errno, error)
+            try:
+                os.stat(os.path.join(sys.argv[1], "missing"))
+            except OSError as error:
+                print(type(error).__name__, error.errno)
+        """)
+        plain = run(["-c", program, self.folder])
+        self.assertEqual([line.split()[:2] for line in plain.stdout.splitlines()],
+                         [["PermissionError", "13"], ["PermissionError", "13"], ["FileNotFoundError", "2"]], plain.stderr)
+        worded = run(["-c", "import lad_engine_posix\nlad_engine_posix._install_refusals()\n" + program, self.folder])
+        refusal = f"PermissionError 1 [Errno 1] Operation not permitted: {str(self.folder)!r}"
+        self.assertEqual(worded.stdout.splitlines(), [refusal, refusal, "FileNotFoundError 2"], worded.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
