@@ -369,6 +369,29 @@ def prepare(lad, build, archive, keep_expanded=False):
     return destination
 
 
+def alone(build):
+    """Takes the build directory for this process, waiting for another build of it to end.
+
+    Two builds of LAD that share a build directory (worktrees of the recipe
+    linked to one) would otherwise clear each other's staging folder. The
+    second finds the first's payload when its turn comes.
+    """
+    import msvcrt
+    build.mkdir(parents=True, exist_ok=True)
+    stream = (build / ".lock").open("a+b")
+    said = False
+    while True:
+        try:
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            return stream
+        except OSError:
+            if not said:
+                print("another build of this directory is running; waiting for it", file=sys.stderr, flush=True)
+                said = True
+            time.sleep(2)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lad", required=True, type=Path, help="LAD's checkout (WinSwiftUI's Apps/LAD/Upstream); read only")
@@ -377,6 +400,7 @@ if __name__ == "__main__":
     parser.add_argument("--fetch-only", action="store_true", help="download and check the wheels, then stop")
     parser.add_argument("--keep-expanded", action="store_true", help="keep the unpacked tree beside the payload")
     arguments = parser.parse_args()
+    held = alone(arguments.build.resolve())  # until the process ends
     if arguments.fetch_only:
         fetch(read_lock(arguments.lad.resolve()), arguments.build.resolve() / "wheels")
     else:
