@@ -78,6 +78,11 @@ WORKER = textwrap.dedent("""
                           "trap": signal.SIGTRAP, "enabled": faulthandler.is_enabled()}))
     elif what == "hand-over":
         print(hand_over(folder / "inputs"))
+    elif what == "read":
+        print(json.dumps([(folder / "request").stat().st_size, (folder / "request").read_text()]))
+    elif what == "killed":
+        print(signal.SIGKILL, flush=True)
+        os.kill(os.getpid(), signal.SIGKILL)
     elif what == "mkfifo":
         try:
             os.mkfifo(folder / sys.argv[3], 0o640)
@@ -251,6 +256,30 @@ class WorkerTests(Folder):
         fifo.unlink()
         out, err = worker.communicate(timeout=60)
         self.assertEqual((worker.returncode, out), (0, "handed over\n"), err)
+
+    def test_reading_a_fifo_the_ordinary_way_waits_for_what_its_writer_sends(self):
+        name = rf"\\.\pipe\lad-runtime-test-{os.getpid()}-{time.monotonic_ns()}"
+        pipe = _winapi.CreateNamedPipe(name, 0x2, 0, 1, 4096, 4096, 0, 0)   # PIPE_ACCESS_OUTBOUND; a byte pipe that waits
+        fifo = self.output / "request"
+        fifo.write_bytes(b"")
+        Path(str(fifo) + ":wsu.fifo").write_text(name)
+        worker = subprocess.Popen([sys.executable, "-I", "-B", str(self.engine / "worker.py"), str(self.output), "read"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(worker.kill)
+        _winapi.ConnectNamedPipe(pipe, overlapped=False)
+        # Nobody has written: the read is not over, where the marker, an empty file, would have ended it at once.
+        time.sleep(0.5)
+        self.assertIsNone(worker.poll(), "the read ended before anything was written")
+        _winapi.WriteFile(pipe, b'{"operation": "runtime"}')
+        _winapi.CloseHandle(pipe)
+        out, err = worker.communicate(timeout=60)
+        self.assertEqual((worker.returncode, out), (0, '[0, "{\\"operation\\": \\"runtime\\"}"]\n'), err)
+
+    def test_sigkill_ends_the_worker_as_killed(self):
+        done = self.worker("killed")
+        # What WinSwiftUI's launcher reads as "ended by signal 9".
+        self.assertEqual((done.returncode & 0xFFFFFFFF, done.stdout), (0xC0000009, "9\n"), done.stderr)
+        self.assertFalse(hasattr(signal, "SIGKILL"), "another program has the name")
 
     def test_a_fifo_is_asked_of_the_launcher_where_it_offers_its_channel(self):
         # The launcher's side of the channel, by hand: two pipes whose ends the worker inherits.

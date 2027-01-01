@@ -28,6 +28,11 @@ fail.
      to read. The app's own open of the FIFO for writing succeeds once this
      has happened and not before, which is how the worker tells the app that
      the copies it wrote are complete. os.O_NONBLOCK exists for that.
+   * open(fifo) and io.open(fifo), to read, open that pipe too, so that
+     reading a FIFO waits for what its writer sends, and for ever if nobody
+     writes, as on a Mac: the worker reads its request with Path.read_text,
+     and LAD's tests give it a FIFO for a request that is never to end.
+     Without this the read would find the marker, an empty file, and end.
 
    Opening a FIFO to write, and opening one that is only there, are not
    provided (ENOTSUP, ENXIO): the worker does neither.
@@ -48,6 +53,12 @@ fail.
      on to "ignore", and the C runtime's abort then ends the process as it
      does with no handler: a fast failure, status 0xC0000409, which
      WinSwiftUI's launcher reports to the app as SIGABRT, as a Mac does.
+   * signal.SIGKILL exists, and os.kill(pid, signal.SIGKILL) ends a process
+     as a Mac's does: at once, with the status WinSwiftUI's launcher reports
+     to the app as SIGKILL (0xC0000009). Windows' Python has no SIGKILL, and
+     its os.kill ends a process with the signal's number as an ordinary exit
+     status. A design's program that ends its own worker so stands for the
+     system's ending it, which LAD tells its user apart from a crash.
    * In the sandbox, a refusal reads as a Mac's sandbox words it
      (install(sandboxed=True)). A Mac's sandbox refuses a file with EPERM,
      "[Errno 1] Operation not permitted: '/path'", and LAD tells its user, and
@@ -95,6 +106,7 @@ import os
 # A flag of this module's own: no flag of the C runtime, nor of lad_agent_posix, uses this bit.
 O_NONBLOCK = 0x04000000
 SIGTRAP = 5
+SIGKILL = 9
 
 _STREAM = ":wsu.fifo"
 _BROKER = "WSU_SANDBOX_BROKER"
@@ -128,6 +140,7 @@ def _windows():
 
 # os.open as it is when install() runs: the runtime's own, which reads the app's form of a path.
 _os_open = os.open
+_os_kill = os.kill
 
 
 def _marker_stream(path):
@@ -221,6 +234,55 @@ def _open_fifo(path, flags):
     return msvcrt.open_osfhandle(handle, os.O_RDONLY)
 
 
+def _install_fifo_reading():
+    """open and io.open, to read, open the pipe behind a FIFO's marker."""
+    import builtins
+    import io
+    plain = builtins.open
+
+    def fifo_open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None):
+        stream = plain(file, mode, buffering, encoding, errors, newline, closefd, opener)
+        if opener is not None or isinstance(file, int) or "r" not in mode or "+" in mode:
+            return stream
+        # A marker is an empty file: only then is the path looked at again.
+        try:
+            empty = os.fstat(stream.fileno()).st_size == 0
+        except (OSError, ValueError):
+            return stream
+        if not empty or not is_fifo(file):
+            return stream
+        stream.close()
+        return plain(_open_fifo(file, os.O_RDONLY), mode, buffering, encoding, errors, newline)
+
+    fifo_open.__module__, fifo_open.__name__, fifo_open.__qualname__, fifo_open.__doc__ = "io", "open", "open", plain.__doc__
+    builtins.open = io.open = fifo_open
+
+
+def kill(pid, sig, /):
+    """Kill a process with a signal: SIGKILL ends it at once, and so that it reads as killed."""
+    if sig != SIGKILL:
+        return _os_kill(pid, sig)
+    import ctypes
+    import errno
+    from ctypes import wintypes
+    kernel32 = _windows()
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.OpenProcess(0x0001, False, pid)   # PROCESS_TERMINATE
+    if not handle:
+        # ERROR_ACCESS_DENIED: there, and not this process's to end. Anything else: no such process.
+        if ctypes.get_last_error() == 5:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        raise ProcessLookupError(errno.ESRCH, "No such process")
+    try:
+        if not kernel32.TerminateProcess(handle, 0xC0000000 | SIGKILL):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _open(path, flags, mode=0o777, *, dir_fd=None):
     flags &= ~O_NONBLOCK
     if dir_fd is not None:
@@ -291,12 +353,14 @@ def _install_refusals():
 
 def install(sandboxed=False):
     """Gives LAD's worker, the process this is called in, parts 1 and 2."""
-    global _os_open
+    global _os_open, _os_kill
     import faulthandler
     import pathlib
     import signal
 
-    _os_open = os.open
+    _os_open, _os_kill = os.open, os.kill
+    kill.__module__ = "os"
+    signal.SIGKILL, os.kill = SIGKILL, kill
     _open.__module__, _open.__name__, _open.__qualname__, _open.__doc__ = "os", "open", "open", _os_open.__doc__
     mkfifo.__module__ = "os"
     os.open, os.mkfifo, os.O_NONBLOCK = _open, mkfifo, O_NONBLOCK
@@ -317,7 +381,8 @@ def install(sandboxed=False):
         msvcrt.SetErrorMode(msvcrt.SEM_FAILCRITICALERRORS | msvcrt.SEM_NOGPFAULTERRORBOX | msvcrt.SEM_NOOPENFILEERRORBOX)
     except (ImportError, AttributeError, OSError):
         pass
-    # After os.open has become this module's: the wording is the outermost layer.
+    _install_fifo_reading()
+    # After os.open and open have become this module's: the wording is the outermost layer.
     if sandboxed:
         _install_refusals()
 
