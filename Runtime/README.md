@@ -142,11 +142,13 @@ LAD's Swift tests that build with the real worker, with that installed runtime (
 ```powershell
 .\Scripts\test-app.ps1 ..\WinSwiftUI-LAD -BuildOnly          # build LAD's tests
 $env:LAD_RUN_ENGINE_TESTS = '1'
-$env:WSU_VIRTUAL_EXECUTABLES = '/bin/sh=C:\Program Files\Git\bin\sh.exe;/usr/bin/python3=C:\Program Files\Python312\python.exe'
+$env:WSU_VIRTUAL_EXECUTABLES = '/bin/sh=C:\Program Files\Git\usr\bin\sh.exe;/usr/bin/python3=C:\Program Files\Python312\python.exe'
 .\Scripts\run-app-tests.ps1 ..\WinSwiftUI-LAD -Filter '^LADTests\.(EngineServiceTests|CADRuntimeManagerTests)/' -Setup @{
     RuntimePayload = '..\WinSwiftUI-LAD\Runtime\build\payload'
     InstalledRuntime = (Get-ChildItem $env:LOCALAPPDATA\Temp\lad-rt\py* -Directory).FullName }
 ```
+
+`/bin/sh` is Git's real shell, `usr\bin\sh.exe`, not its wrapper `bin\sh.exe`: the wrapper starts the shell as a second process and keeps the streams it was given, so a script that closes its output is not seen to (LAD's `AgentProcessPipesTests`). The runner puts the shell's own folder, where its tools are, last on the tests' PATH.
 
 `CADRuntimeManagerTests/testOfflineInstallationCoalescesAndSurvivesPayloadRemoval` runs LAD's own installer on the payload, in a folder of its own about 130 characters deep in the test's temporary directory. With the 20-character identifier (`build_runtime.py`, requirement 1) the installation, its warm-up and the offline reinstallation complete there. The test still fails three checks: it looks for bytecode under `python/lib/python3.14/site-packages`, macOS's layout; it expects `pyvenv.cfg` to hold `home` in the Mac form, which LAD's adapter writes in Windows' form; and a few modules whose bytecode path, with the suffix of the temporary file Python writes it through first, passes 259 characters there are compiled again. Under `%LOCALAPPDATA%\LAD\Runtimes` nothing comes near the limit: the loader fails only when the installation's folder is longer than about 152 characters.
 
