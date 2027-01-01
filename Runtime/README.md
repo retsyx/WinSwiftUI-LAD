@@ -114,8 +114,6 @@ The shim's `Process` and the sandbox (work package 2.5) start these programs. Fo
 8. Report a fault as the signal a Mac sends for it: LAD tells a crash of the CAD kernel, which is the design's failure, from the engine's being ended from outside.
 9. Bound what the worker writes. LAD counts the bytes a process writes and stops it past its allowance; the launcher reports that count. What Windows cannot count or refuse, space taken without a write call, stays unbounded: WinSwiftUI's `Docs/process-and-sandbox.md`, "What it does not match".
 
-Items 3 and 4 are work package 2.5B's. Until they are on `main`, LAD's sandboxed launches of the worker (every build) fail; `prove_runtime.py` sets them by hand.
-
 The paths the worker reports agree with LAD's own in every other respect without help: LAD resolves each build folder with `realpath` before it gives it to the worker, and the worker's `Path.resolve()` asks Windows for the same final path (long names, real case, upper-case drive letter, links followed). The general layer's directory lookups (`FileManager.temporaryDirectory`, `urls(for:in:)` and the rest; `Sources/FoundationCompat/DirectoryLookups.swift`) return the file system's own spelling too, so a path LAD derives from them and one it resolved agree as they do on a Mac. The launcher hands the worker its arguments and environment (`--request`, `--output`, `TMPDIR`, `HOME`, `LAD_MODEL_OUTPUT`) as `C:/…`, without the first slash of LAD's form; what LAD writes inside files and JSON reaches the worker as LAD wrote it, `/C:/…`, which the shim reads.
 
 ## Checking a built payload
