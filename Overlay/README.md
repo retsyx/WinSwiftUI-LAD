@@ -6,7 +6,7 @@ edited.
 
 | File | What it pins, and why |
 | --- | --- |
-| `AgentSearch.swift` | `URL.appendingPathComponent` for the one component LAD's Codex search appends inside the editor extension, which Windows lays out differently. Docs/process-and-sandbox.md, "Finding the agents". |
+| `AgentSearch.swift` | `URL._wsuAppendingPathComponent(_:)`, which the standard overlay's `appendingPathComponent(_:)` forwards to, for the one component LAD's Codex search appends inside the editor extension, which Windows lays out differently. Docs/process-and-sandbox.md, "Finding the agents". |
 | `VirtualEnvironment.swift` | `String._wsuWrite(to:atomically:encoding:)`, which the standard overlay's `write(to:atomically:encoding:)` forwards to, for a file named `pyvenv.cfg`: the virtual environment LAD's runtime installer configures is read by Python, so its `home` and `executable` go out in Windows' form. Docs/path-form.md, "LAD's runtime installer". |
 | `AgentWorkspaceFiles.swift` | `FileManager._wsuCreateFile(atPath:contents:attributes:)`, which the standard overlay's `createFile` forwards to, for `context/images.json` and `context/geometry-inputs.json` in an agent's workspace: Codex and Claude Code open the `readPath`s in them with their own tools, so those go out in Windows' form. Docs/path-form.md, "What it does not change, and what it costs". |
 | `AgentCommandLine.swift` | `Process.arguments`, for the arguments of LAD's Claude task: its instructions, one argument of about 42,000 characters, are longer than a Windows command line can be (32,767), so they go in a file that `--append-system-prompt-file` names. Found by the rehearsal (`../Rehearsal`). |
