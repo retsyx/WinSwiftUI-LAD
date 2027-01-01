@@ -136,7 +136,7 @@ $env:PYTHONUTF8 = '1'; & $runtime -m unittest discover -s Engine/tests -v
 
 The file copied over LAD's own of that name plays LAD's part in the tests of the agent server: LAD's imports `fcntl`, which this runtime shows to `agent_server.py` alone.
 
-LAD's Swift tests that build with the real worker, with that installed runtime (`InstalledRuntime`) and the payload it came from (`RuntimePayload`), which WinSwiftUI's test runner hands the recipe's `Tests\setup.ps1`. Each test finds the runtime already installed in its own Application Support, through a junction the runner makes and removes. From WinSwiftUI:
+LAD's Swift tests that build with the real worker, with that installed runtime (`InstalledRuntime`) and the payload it came from (`RuntimePayload`), which WinSwiftUI's test runner hands the recipe's `Tests\setup.ps1`. LAD's tests keep their runtime beside the checkout, which for them is the run's folder (`LAD_ROOT`): the payload in `.build\cad-runtime\arm64`, and the installed runtime in `.build\cad-runtime\installed`, through a junction that the setup makes and the runner removes, alone, before the folder. From WinSwiftUI:
 
 ```powershell
 .\Scripts\test-app.ps1 ..\WinSwiftUI-LAD -BuildOnly          # build LAD's tests
