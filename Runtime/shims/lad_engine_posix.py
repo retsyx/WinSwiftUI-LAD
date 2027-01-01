@@ -534,7 +534,8 @@ def _make_clock(python_ns):
     _awake_ns.read.argtypes, _awake_ns.read.restype = [ctypes.POINTER(ctypes.c_ulonglong)], None
     # What Python's clock is ahead by, when that was last measured (by Python's clock), and the last value given.
     state = [python_ns() - _awake_ns(), python_ns(), 0]
-    lock = threading.Lock()
+    # One its own thread may take again: a collection can run an object's end in here, which may ask the time.
+    lock = threading.RLock()
 
     def monotonic_ns():
         with lock:
