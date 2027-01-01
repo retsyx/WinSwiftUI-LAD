@@ -3,13 +3,11 @@
 # The keys are described in WinSwiftUI's Scripts\app.ps1.
 @{
     Source = 'https://github.com/retsyx/LAD'
-    Commit = '2cffbf798465732a5b6872eee447c449898044c2'
+    Commit = '4a16a33f9015d519772a52582b1b4fa10cb9a6d9'
     # Platform.swift stops the build on anything but Apple Silicon.
     # EngineProcessGuard.swift starts every engine process through /bin/sh;
     # Overlay\EngineProcessEnding.swift takes its place.
-    # SVGPictureCIDiagnosticTests.swift, which LAD calls temporary, prints how
-    # WebKit draws on LAD's CI, by its private switches, and tests nothing.
-    Exclude = @('Platform.swift', 'EngineProcessGuard.swift', 'SVGPictureCIDiagnosticTests.swift')
+    Exclude = @('Platform.swift', 'EngineProcessGuard.swift')
     InfoPlist = 'Scripts\Info.plist'
     # The CAD runtime and LAD's engine beside LAD.exe, where LAD finds them.
     AfterBuild = 'Runtime\after-build.ps1'
