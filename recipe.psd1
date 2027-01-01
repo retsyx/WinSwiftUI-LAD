@@ -3,7 +3,7 @@
 # The keys are described in WinSwiftUI's Scripts\app.ps1.
 @{
     Source = 'https://github.com/retsyx/LAD'
-    Commit = 'cedf6772ccc890b6fba953f22a661596f405a5b2'
+    Commit = '9eedd78537c4f2d9c62fad370941f5021c99fab3'
     # Platform.swift stops the build on anything but Apple Silicon.
     # EngineProcessGuard.swift starts every engine process through /bin/sh;
     # Overlay\EngineProcessEnding.swift takes its place.
