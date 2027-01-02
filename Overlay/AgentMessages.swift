@@ -57,9 +57,11 @@
 // image an `imageView` item shows as `C:\...`, and LAD reads it through
 // `CADAgentWorkspace`, which takes a path as absolute only if it starts with
 // `/`; an external agent hands back the paths it was given, now in Windows'
-// form, as tool arguments. Text that merely mentions a path is left as the
-// agent wrote it. Claude Code's events are not changed: LAD only shows the
-// paths in them.
+// form, as tool arguments. A relative path such an agent separates with `\`
+// is read so only under the keys LAD takes a path from (`pathKeys`): a
+// command, a program's text and a search hold `\` of their own. Text that
+// merely mentions a path is left as the agent wrote it. Claude Code's events
+// are not changed: LAD only shows the paths in them.
 //
 // Both pins are disfavoured for the sake of LAD's tests, as in
 // AgentSearch.swift: inside the LAD module a member of the module's own
@@ -81,12 +83,18 @@ extension JSONSerialization {
     @_disfavoredOverload
     static func _wsuJSONObject(with data: Data, options opt: JSONSerialization.ReadingOptions = []) throws -> Any {
         let object = try JSONSerialization.FoundationCompat::_wsuJSONObject(with: data, options: opt)
-        return WSUAgentMessageShape.isAgentReply(object) ? _wsuMacFormPaths(in: object) : object
+        return WSUAgentMessageShape.isAgentReply(object) ? _wsuMacFormPaths(in: object, relativePathKeys: WSUAgentMessageShape.pathKeys) : object
     }
 }
 
 /// The shapes of the messages of LAD's agent protocols.
 enum WSUAgentMessageShape {
+    /// The keys whose values LAD takes for paths: the path arguments of its
+    /// tools (`CADAgentTools`, `CADMeshSession`), and `path` in Codex's items.
+    static let pathKeys: Set<String> = [
+        "path", "programPath", "producerPaths", "libraryPath", "queryPath", "editPath", "constraintsPath", "policyPath",
+    ]
+
     /// A message LAD sends an agent.
     static func isAgentMessage(_ object: Any) -> Bool {
         guard let message = object as? [String: Any] else { return false }
