@@ -14,7 +14,9 @@
 // Mac's /tmp, and a module holds one member of a signature; that pin
 // forwards to FoundationCompat's `_wsuWrite(to:atomically:encoding:)`, so
 // this one is pinned instead. Inside the LAD module this member hides
-// FoundationCompat's, and the standard pin reaches it. A file named
+// FoundationCompat's, and the standard pin reaches it, as long as both extend
+// the same type (`StringProtocol`, whose member Foundation's is): one of
+// `String` would be passed over without a word. A file named
 // `pyvenv.cfg` gets its paths in Windows' form, as the launcher gives a
 // child its arguments (`_wsuWin32Text`, a Mac's /tmp included): `home =
 // C:/Users/me/...`. Every other file is written as LAD wrote it, and LAD
@@ -29,11 +31,11 @@
 import Foundation
 import FoundationCompat
 
-extension String {
+extension StringProtocol {
     @_disfavoredOverload
     func _wsuWrite(to url: URL, atomically useAuxiliaryFile: Bool, encoding: String.Encoding) throws {
         let text = url.isFileURL && url.lastPathComponent == "pyvenv.cfg"
-            ? _wsuWin32Text(self, includingTemporaryFolder: true) : self
+            ? _wsuWin32Text(String(self), includingTemporaryFolder: true) : String(self)
         try text.FoundationCompat::_wsuWrite(to: url, atomically: useAuxiliaryFile, encoding: encoding)
     }
 }
